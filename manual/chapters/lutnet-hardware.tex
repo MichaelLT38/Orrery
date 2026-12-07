@@ -1,0 +1,149 @@
+\chapter{The table network as a circuit}\label{ch:lutnet}
+
+The fourth design has no engine, no program and no weight memory. Its network is a fixed circuit
+that the exporter writes as SystemVerilog (\cref{ch:lut}). After this chapter you can read the
+generated network, account for the eight clocks between the last input bit and the answer, and
+explain three decisions of the circuit around the network that were made for the sake of its
+wiring.
+
+\section{What the design contains}\label{sec:ln-contents}
+
+The design keeps the link and the registers of the platform, so the PC talks to it as to the
+other three. Behind the link it has an input register, the generated network, a search for the
+largest score, and a counter that answers a \code{RUN} command when the network's pipeline has
+run through.
+
+The regions of the address map that apply are used as in the other designs. The PC writes the
+input to the region of the bit buffers, reads the ten scores from the trace region, and finds
+the answer in the \code{RESULT} register.
+
+\section{The input register}\label{sec:ln-input}
+
+The network reads a square of $\LutInRows \times \LutInCols$ pixels of the image
+(\cref{sec:lut-net}), one bit per pixel. The design stores these \LutInBits{} bits and nothing of
+the border, which would cost a logic cell per pixel for bits that no neuron reads.
+
+\excerpt{ln-shift}
+
+The register is a shift register that moves by one byte with every byte the link writes. The PC
+writes the \LutInBytes{} bytes of an image in order, and afterwards every bit is in its place. A
+flip-flop of this register is connected to one neighbour, eight positions away, and to the
+neurons that read it.
+
+\begin{buildlesson}
+The first form of this register was addressed. Each byte from the link was offered to all byte
+positions, and a decoder enabled one of them. With the network filling four fifths of the chip,
+the router could not complete the eight data nets that led to every position. The shift register
+needs no decoder and no net that crosses the chip. For the same reason the input cannot be read
+back. A multiplexer that selects one of \LutInBytes{} bytes would take about 250 logic cells and
+their wiring.
+\end{buildlesson}
+
+\section{The generated network}\label{sec:ln-net}
+
+The exporter writes one line per neuron.
+
+\excerpt{ln-neurons}
+
+A line holds the truth table of a neuron as a 16-bit constant and selects one of its bits with
+the neuron's four inputs. The synthesis tool turns each line into one lookup table whose
+contents are the constant. The file has \num{\LutLayerOne} such lines for the first layer, with
+pixels as inputs, and \num{\LutLayerTwo} for the second, with registered outputs of the first
+layer as inputs. A register follows each layer.
+
+The class scores are counts of ones. The generated file contains a function that counts the
+ones in 64 bits as a tree of adders with six levels, and applies it to the \LutGroup{} outputs of
+each class.
+
+\excerpt{ln-pc}
+
+The first level of each tree adds pairs of neighbouring neurons of a class. Which neurons are
+neighbours in this sense is decided by their order in the file, and \cref{ch:routing} shows that
+this order decides whether the design can be routed.
+
+\section{The largest score}\label{sec:ln-argmax}
+
+The generated file also contains a search for the largest of the ten scores, written as a loop
+that compares one score after another. As a circuit that loop is a chain of nine comparisons in
+one clock. The design does not use it, and the synthesis tool removes it.
+
+The design finds the largest score with a tournament in four clocks. Five comparisons of
+neighbours leave five candidates, then three, then two, then one. Each comparison keeps the left
+candidate unless the right one is larger, so the lowest index wins a tie. The excerpt in
+\cref{sec:pat-tools} shows the code.
+
+\section{Eight clocks}\label{sec:ln-latency}
+
+\Cref{tab:ln-latency} follows an image through the design.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{r l}
+\toprule
+Clock & What is registered at its end \\
+\midrule
+1 & the outputs of the first layer \\
+2 & the outputs of the second layer \\
+3 & the ten scores \\
+4 to 7 & the four rounds of the tournament \\
+8 & the answer, in the \code{RESULT} register \\
+\bottomrule
+\end{tabular}
+\caption{The clocks of the table network, counted from the start of a \code{RUN}.}
+\label{tab:ln-latency}
+\end{table}
+
+A \code{RUN} command starts a counter that waits for these \LutClocks{} clocks and then lets the
+link reply. The number of clocks that the design reports for a program is this constant. It is
+a property of the circuit, set by a parameter of the source, and the design does not measure it.
+
+Each stage is registered, so the circuit could accept a new image in every clock, which would be
+24 million images per second. No source on this board supplies images at that rate. Through the
+link the design classifies \num{\LutLinkPerSecond} images per second, the highest rate of the
+four designs, because its input is the smallest.
+
+\section{Cost}\label{sec:ln-cost}
+
+Synthesis reports \num{\LutCellsNet} logic cells for the generated network, \LutShareNet\,\% of the
+design. Of these, \num{\LutTables} are the neurons, and the rest are the ten adder trees. The
+network has no multiplier and uses no block RAM. The two block RAMs of the design belong to the
+reply queue of the link.
+
+The design fills \LutLutPct\,\% of the chip's logic cells, more than any of the other three, and
+its timing is the tightest of the four (\cref{ch:timing}). Its difficulty is its wiring.
+\Cref{ch:routing} is about that.
+
+\section*{Exercises}
+
+\begin{exercise}
+A neuron's truth table is \texttt{16'hFFFF}, and another neuron's table depends on three of its
+four inputs only. State what the synthesis tool can do with each, and why the number of lookup
+tables in the routed design can be smaller than the number of neurons.
+\end{exercise}
+
+\begin{exercise}
+Estimate the logic cells of one adder tree that counts \LutGroup{} bits, with one cell per bit of
+each adder's result and the widths of the function in \cref{sec:ln-net}. Multiply by ten and
+compare with the difference between the cells of the network and the number of neurons given in
+\cref{sec:ln-cost}.
+\end{exercise}
+
+\begin{exercise}
+The tournament takes four clocks for ten scores. Give the number of comparisons in each round.
+Then design a search in two clocks, state the depth of comparisons in its slower clock, and
+compare with the chain of nine that the design removed.
+\end{exercise}
+
+\begin{exercise}
+The PC writes the image in one \code{WRITE} command of \LutInBytes{} bytes. Explain what the
+input register holds if the PC by mistake writes one byte less, and what it holds if a second
+image is written before a \code{RUN}. State how the design could detect the first mistake and
+what that would cost.
+\end{exercise}
+
+\begin{exercise}
+A camera on the chip's pins delivers one binarized image every 100 microseconds. Compute the
+share of clocks in which the pipeline of the network does useful work. Then describe how the
+logic cells of the network could be shared between images to fill a smaller chip, and what the
+network would then have in common with the binary engine of \cref{ch:xnor}.
+\end{exercise}

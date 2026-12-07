@@ -1,0 +1,217 @@
+\chapter{Processing elements and the requantizer}\label{ch:pe}
+
+A processing element is one multiplier with its accumulator. The chip's multiplier blocks can
+be configured in many ways, and this design uses two. After this chapter you can read the timing
+of both, state the one rule that an engine has to keep for either, explain why one of them
+builds its accumulators from logic cells, and follow a sum through the requantizer to an 8-bit
+value.
+
+\section{The multiplier block}\label{sec:mac16}
+
+A \code{MAC16} block contains a multiplier for two 16-bit numbers, registers at its inputs, a
+register behind the multiplier, and a 32-bit adder with an output register that can serve as an
+accumulator. The accumulator can add the product, hold its value, or load a value from two
+further 16-bit inputs. All of this is selected by parameters and control pins of the primitive.
+
+The operands of this design are 8 bits wide. The block offers two ways to use that.
+
+\begin{itemize}
+  \item Extend each operand to 16 bits and use the block as one multiplier with its 32-bit
+        accumulator. The module \code{mac_acc} does this.
+  \item Switch the block into a mode in which it is two independent $8 \times 8$ multipliers. The
+        accumulator is then also divided, into two halves of 16 bits. The module \code{mac_pair}
+        uses this mode.
+\end{itemize}
+
+\section{One multiplier with the block's accumulator}\label{sec:mac-acc}
+
+In \code{mac_acc} the whole arithmetic is inside the block. The input registers, the register
+behind the multiplier and the accumulator are the block's own. Three flip-flops outside the
+block follow each product on its way.
+
+\excerpt{pe-acc}
+
+A product needs three clocks from the ports to the accumulator.
+
+\begin{center}
+\begin{tabular}{l l}
+\toprule
+Clock & Operands given in clock $k$ \\
+\midrule
+$k$     & the operands are at the ports \\
+$k + 1$ & they are in the input registers \\
+$k + 2$ & their product is in the register behind the multiplier \\
+$k + 3$ & the accumulator contains the product \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A new sum starts with a load. The accumulator takes the start value of \cref{sec:rounding}, which
+comes from the parameter memory, in place of an addition.
+
+\begin{center}
+\begin{tabular}{l l}
+\toprule
+Clock & Load requested in clock $k$ \\
+\midrule
+$k$     & the engine requests the load and presents the index of the start value \\
+$k + 1$ & the parameter memory delivers the start value \\
+$k + 2$ & the accumulator contains the start value \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The two tables overlap in one place. The accumulator loads at the end of clock $k + 1$. A product
+that would be added at that same moment is lost, and that is the product of the operands given
+in clock $k - 1$. Operands given in clock $k - 2$ or earlier have been added before the load and
+belong to the old sum. Operands given in clock $k$ or later are added after it and belong to the
+new sum.
+
+The accumulator is 32 bits wide and built from no logic cells. The module costs three flip-flops
+and the block.
+
+\section{Two multipliers with accumulators in logic cells}\label{sec:mac-pair}
+
+In \code{mac_pair} the block is switched to two $8 \times 8$ multipliers. Both halves receive the
+same weight, and each half receives the activation of a different image. One pass over the
+weights of a layer then computes the layer for two images.
+
+The halves of the block's own accumulator are 16 bits wide. A sum of the perceptron needs
+\MlpAccBits{} bits (\cref{sec:width}), so those halves cannot be used. The module takes only the
+two products from the block and accumulates them in registers made of logic cells.
+
+\excerpt{pe-pair}
+
+The width \code{ACC_W} of these accumulators is a parameter of the build, 24 bits in the design
+\code{npu}. The chip reports it in the \code{CAPS} register, and the PC refuses to load a model
+whose proven width is larger.
+
+\paragraph{Clearing in place of loading.} A flip-flop of a logic cell has a reset input, so setting an
+accumulator to zero costs nothing. Loading it with a value would put a multiplexer in front of
+every bit. The module therefore starts a sum at zero, and the start value is added later, in the
+requantizer. The clear replaces an addition as the load did, so the same product is lost, the
+one whose operands were given in the clock before.
+
+\paragraph{The cost.} The 16 accumulators of the design \code{npu} are $16 \cdot 24 = 384$
+flip-flops, each behind one bit of an adder. \Cref{ch:flow} lists them as the second largest
+group of cells in that design. The design \code{npu_cnn} uses \code{mac_acc} and spends nothing on accumulators. What
+\code{npu} gains for its cells is the mode with two images per pass.
+
+\section{One rule for both}\label{sec:pe-rule}
+
+An engine does not know which kind of processing element the bitstream has. The engine port
+states one rule that both kinds satisfy.
+
+\excerpt{pe-rule}
+
+\Cref{tab:rule6} restates the rule as a timeline. An engine keeps one clock free of operands
+before it starts a new sum. Each engine pays for this clock in its own way. The fully connected
+engine starts the eight sums of a group one after another before any operand flows, and the
+convolution engine inserts the clock between two output positions, where it is the tenth clock
+of \cref{eq:conv-util}.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l p{0.62\textwidth}}
+\toprule
+Clock & Meaning for one processing element \\
+\midrule
+$k - 2$ and earlier & operands belong to the old sum \\
+$k - 1$             & no operand may be given \\
+$k$                 & the engine starts a new sum and may hand the old sum to the requantizer \\
+$k$ and later       & operands belong to the new sum \\
+$k + 4$             & the requantized value of the old sum arrives \\
+\bottomrule
+\end{tabular}
+\caption{The rule of the engine port for starting a sum in clock $k$.}
+\label{tab:rule6}
+\end{table}
+
+\section{The requantizer}\label{sec:requant}
+
+The requantizer turns a finished sum into an 8-bit value by \cref{eq:round}: an arithmetic shift
+to the right, a clamp to the range of 8 bits, and the ReLU if the layer has one. There is one
+requantizer, behind all processing elements, and it accepts one sum per clock.
+
+\paragraph{Taking the sum.} An engine names a processing element. The requantizer selects that
+accumulator and, in the build with accumulators in logic cells, adds the start value.
+
+\excerpt{rq-sum}
+
+The two variants deliver the same sum in the same clock. With \code{mac_pair} the adder for the
+start value is here. With \code{mac_acc} the start value is already in the sum and there is no
+adder. The selection among 8 accumulators of 32 bits, or 16 of 24 bits, is the largest piece of
+logic in the module.
+
+\paragraph{Shift, then clamp.} The shift and the clamp are in separate pipeline stages.
+
+\excerpt{rq-pipe}
+
+\excerpt{rq-sat}
+
+The operator \code{>>>} on a signed value is the arithmetic shift, which fills with the sign bit
+and so computes the floor of \cref{eq:round}. The rounding constant is in the start value, so no
+adder follows the shift.
+
+\begin{buildlesson}
+In one stage, the shift and the clamp were the slowest path of every INT8 design. A shifter for
+32 bits and any shift up to 31 has five levels of multiplexers, and the clamp compares all the
+upper bits of its output. A register between them shortened the path. A second measure removed a
+multiplexer from in front of the shifter. The shift amount and the two flags are the same for a
+whole layer, and they reach the requantizer through the logic that combines the engines'
+responses. Registering them in the requantizer keeps that logic out of the path through the
+shifter. Both changes cost one clock of latency per layer and a few flip-flops.
+\end{buildlesson}
+
+\paragraph{Too narrow on purpose.} With the flag \code{acc16} the requantizer replaces the sum by
+its low 16 bits, extended with their sign. That is what an accumulator of 16 bits would hold, by
+the argument of \cref{sec:width}. The flag exists to show the effect on the board. With it the
+perceptron classifies \MlpAccSixteenAcc\,\% of the test images correctly.
+
+\paragraph{The start value moved.} In the first version of this design the accumulators started
+at zero in every build, and the requantizer added the bias and the rounding constant with a
+34-bit adder. Folding both into a start value and loading it into the accumulator removed the
+adder and one pipeline stage from the builds with \code{mac_acc}. The idea is the design rule of
+\cref{sec:rounding}.
+
+\section*{Exercises}
+
+\begin{exercise}
+A processing element of the kind \code{mac_acc} is given operands in clocks 10 to 18, a load in
+clock 20, and operands again from clock 20 on. State in which clock the accumulator holds the
+complete first sum, for how many clocks it holds it, and in which clock the first product of the
+second sum is added. Then state what goes wrong if an operand is also given in clock 19.
+\end{exercise}
+
+\begin{exercise}
+One bit of an accumulator in logic cells is a flip-flop behind a lookup table that adds the
+accumulator bit, a product bit and a carry. Count the inputs of that lookup table. Then count
+them for a version that can also load a start value, and explain with \cref{sec:cell} why the
+module clears where the other one loads.
+\end{exercise}
+
+\begin{exercise}
+The accumulators of \code{mac_pair} are 24 bits wide and the model needs \MlpAccBits. Compute
+the flip-flops and adder cells that a build with accumulators of \MlpAccBits{} bits would save
+in the 16 accumulators and in the requantizer's selection, and describe the risk of building a
+chip for one model.
+\end{exercise}
+
+\begin{exercise}
+The clamp tests whether a signed value of $n$ bits lies in $[-128, 127]$. Show that this is the
+case when bits 7 to $n - 1$ are all equal. Give the number of 4-input lookup tables and the
+number of levels that this test needs for $n = 32$.
+\end{exercise}
+
+\begin{exercise}
+In the mode with two multipliers the 16-bit input of the block carries two 8-bit activations
+side by side. Explain why no sign extension is needed, and what the block computes if the mode
+is switched off by mistake while the inputs stay the same.
+\end{exercise}
+
+\begin{exercise}
+The requantizer has a latency of four clocks and accepts one sum per clock. A layer with 64
+outputs hands its sums over in groups of eight. Compute the number of clocks in which the
+requantizer's first stage holds a valid sum, as a share of the layer's
+$8 \cdot (784 + 19) + 4$ clocks, and say what this suggests about sharing one requantizer.
+\end{exercise}

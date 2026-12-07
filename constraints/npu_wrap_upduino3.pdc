@@ -1,0 +1,17 @@
+# NPU builds with a wrapper top (npu_bnn_top, npu_cnn_top): the same pins as npu_upduino3.pdc.
+# The wrapper instantiates npu_top as u_top, so the clock net is u_top/clk.
+ldc_set_location -site {15} [get_ports sck]
+ldc_set_location -site {14} [get_ports mosi]
+ldc_set_location -site {17} [get_ports miso]
+ldc_set_location -site {16} [get_ports fcs]
+ldc_set_port -iobuf {PULLMODE=100K} [get_ports sck]
+ldc_set_port -iobuf {PULLMODE=100K} [get_ports mosi]
+# fcs (pin 16): no internal pull-up available on this pin; R8 (10K) on the board keeps CS# high
+
+# Pin-to-colour per observation on the board
+ldc_set_location -site {39} [get_ports led_r]
+ldc_set_location -site {40} [get_ports led_g]
+ldc_set_location -site {41} [get_ports led_b]
+
+# Clock: HSOSC, 24 MHz nominal, constrained at 26.4 MHz (oscillator +10 %, see npu_upduino3.pdc).
+create_clock -name {clk24} -period 37.879 [get_nets u_top/clk]

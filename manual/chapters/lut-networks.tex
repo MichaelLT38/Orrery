@@ -1,0 +1,195 @@
+\chapter{Networks of lookup tables}\label{ch:lut}
+
+The fourth network of this book has no weights and no arithmetic. Each of its neurons is an
+arbitrary Boolean function of four inputs, given by a truth table of 16 bits, and the chip's
+logic cell computes such a function directly. After this chapter you can describe a neuron as a
+table, say which functions a table can compute that a threshold neuron cannot, derive the
+gradient of a table lookup from its multilinear extension, and describe how the trained network
+becomes a circuit. \Cref{ch:lutnet} describes that circuit, and \cref{ch:routing} describes what
+it took to route it.
+
+The idea of training a network whose neurons are the lookup tables of an FPGA is due to
+LogicNets~\cite{umuroglu2020} and was extended by NeuraLUT~\cite{andronic2024}. Petersen et
+al.~\cite{petersen2022} train networks of two-input logic gates in a related way.
+
+\section{A neuron as a table}\label{sec:lut-neuron}
+
+A neuron has $n = \LutFanIn$ inputs $x_1, \dots, x_n$ with values in $\{-1, +1\}$, stored as bits as
+in \cref{ch:binary}. The inputs select one of $2^n = 16$ entries of a table $\theta$,
+\begin{equation}\label{eq:lut-index}
+  k(x) = \sum_{i=1}^{n} \beta(x_i)\, 2^{i-1}, \qquad q = \theta_{k(x)}, \qquad h = \sign(q) .
+\end{equation}
+During training the entries of $\theta$ are real numbers. After training only their signs
+matter, and the neuron is the Boolean function whose truth table has a one at entry $k$ when
+$\theta_k \ge 0$.
+
+A logic cell of the chip contains a lookup table with four inputs (LUT4), which is a memory of 16
+bits addressed by the inputs. One cell therefore implements one neuron, whatever its table.
+
+\paragraph{What a table can compute.} There are $2^{16} = \num{65536}$ Boolean functions of four
+inputs, and a table can hold any of them. A neuron of \cref{ch:binary} with four inputs computes a
+threshold function, which outputs one when a weighted sum of its inputs reaches a threshold. Of
+the \num{65536} functions of four inputs \num{1882} are threshold functions. The parity of four
+bits is an example of a function that a table computes and a threshold neuron does not.
+
+\section{The network}\label{sec:lut-net}
+
+The network has two layers of table neurons and a counting layer.
+
+\begin{description}
+  \item[Layer 1] \num{\LutLayerOne} neurons. Each reads four different pixels of a $5 \times 5$
+        patch of the binarized image. The patch centres are chosen at random, at least four
+        pixels away from the edge of the image.
+  \item[Layer 2] \num{\LutLayerTwo} neurons. Each reads the outputs of four different neurons of
+        layer~1.
+  \item[Scores] The neurons of layer~2 are divided into ten groups of \LutGroup, one group per
+        class. The score of a class is the number of neurons of its group that output a one.
+        The answer is the class with the largest score, and the lowest index wins a tie.
+\end{description}
+
+The connections are drawn at random before training and are not trained. Only the tables are
+trained. The whole model is $\num{\LutLayerOne} + \num{\LutLayerTwo} = \num{\LutTables}$ tables of
+16 bits, \num{\LutTableBits} bits in all.
+
+The patches cover rows and columns 2 to 25 of the $28 \times 28$ image, a square of
+$\LutInRows \times \LutInCols = \LutInBits$ pixels. No neuron reads the other \LutBorder{} pixels,
+which form the border of the image, and the hardware does not store them.
+
+The choice of which layer-1 neurons a layer-2 neuron reads has no effect on the mathematics of
+this chapter. It decides whether the circuit can be routed, and \cref{ch:routing} treats it.
+
+\section{The multilinear extension}\label{sec:mle}
+
+Training needs the derivative of a neuron's output with respect to its table entries and with
+respect to its inputs. The table entries are real numbers, so the first is straightforward. The
+inputs are $\pm 1$ values, and a derivative with respect to them needs a function that is defined
+between those values.
+
+Let $s_{k,i} \in \{-1, +1\}$ be the value of input $i$ at table entry $k$, so that $s_{k,i} = +1$
+when bit $i - 1$ of $k$ is set. Define, for real $x_1, \dots, x_n$,
+\begin{equation}\label{eq:mle}
+  f(x) = \sum_{k=0}^{2^n - 1} \theta_k \prod_{i=1}^{n} \frac{1 + s_{k,i}\, x_i}{2} .
+\end{equation}
+
+\begin{proposition}\label{prop:mle}
+The function $f$ of \cref{eq:mle} equals the table lookup at every point of $\{-1, +1\}^n$, that
+is, $f(x) = \theta_{k(x)}$. It is the only polynomial with that property in which no variable
+appears with a power above one.
+\end{proposition}
+\begin{proof}
+At a point $x \in \{-1, +1\}^n$ the factor $(1 + s_{k,i} x_i)/2$ is 1 if $x_i = s_{k,i}$ and 0
+otherwise. The product is 1 for the single entry $k$ whose bits match all inputs, which is
+$k(x)$, and 0 for every other entry. This proves the first statement. For the second, a
+polynomial in $n$ variables with no power above one is a combination of the $2^n$ products of
+subsets of the variables. The $2^n$ polynomials $\prod_i (1 + s_{k,i} x_i)/2$ are of this kind and
+are linearly independent, because each is nonzero at a point of $\{-1, +1\}^n$ where all others
+vanish. They are therefore a basis, and the coefficients of $f$ in this basis are fixed by its
+values at the $2^n$ points.
+\end{proof}
+
+The polynomial $f$ is called the multilinear extension of the table~\cite{odonnell2014}. It is
+linear in each input when the others are held fixed, and it is linear in the table entries.
+
+\paragraph{The gradient.} Differentiating \cref{eq:mle} with respect to $x_i$ leaves the factors
+of the other inputs in place and replaces factor $i$ by $s_{k,i}/2$. At a point of $\{-1, +1\}^n$
+the remaining product is 1 for the two entries that match $x$ on all inputs other than $i$. Call
+them $k^{+}$, where input $i$ is $+1$, and $k^{-}$, where it is $-1$. Then
+\begin{equation}\label{eq:mle-grad}
+  \frac{\partial f}{\partial x_i} = \frac{\theta_{k^{+}} - \theta_{k^{-}}}{2},
+  \qquad
+  \frac{\partial f}{\partial \theta_k} = [\,k = k(x)\,] .
+\end{equation}
+The derivative with respect to an input is half the change of the table value when that input
+alone is flipped. The derivative with respect to the table is one for the addressed entry and
+zero for the fifteen others.
+
+\section{Training}\label{sec:lut-train}
+
+The forward pass uses the tables as they will be used in hardware. Each neuron looks up
+$q = \theta_{k(x)}$ and outputs $h = \sign(q)$. The score of a class during training is the sum of
+the $\pm 1$ outputs of its group, which is $2c - \LutGroup$ for a count of $c$ ones, and the loss
+is the cross-entropy of the scores multiplied by 0.25.
+
+The backward pass combines \cref{eq:mle-grad} with the straight-through estimator of
+\cref{eq:ste} for the sign function. For a neuron with loss gradient $g = \partial L / \partial h$,
+\begin{equation}\label{eq:lut-backward}
+  \frac{\partial L}{\partial \theta_{k(x)}} \mathrel{+}= g, \qquad
+  \frac{\partial L}{\partial x_i} \mathrel{+}= g\; \frac{\theta_{k^{+}} - \theta_{k^{-}}}{2},
+\end{equation}
+where the second sum collects the contributions of all neurons that read the same input. The
+table entries are clamped to $[-1, 1]$ after every step, so the estimator passes the gradient
+for every entry.
+
+Two consequences of \cref{eq:lut-backward} are visible in practice. An image trains one entry in
+each table, the entry that it addresses, so an entry that no training image addresses keeps its
+initial value. And an input to which the table is insensitive at the present point, with
+$\theta_{k^{+}} = \theta_{k^{-}}$, passes no gradient back.
+
+The script \code{sw/lua/train_lutnet.lua} implements the two passes. The trained network
+classifies \LutAcc\,\% of the test images correctly. The model has no floating-point version.
+What is trained is what the hardware computes, so this figure is also the accuracy of the chip.
+
+\section{From tables to a circuit}\label{sec:lut-export}
+
+The exporter writes the network as SystemVerilog. Each neuron becomes a 16-bit constant and one
+expression that indexes it with the neuron's four inputs. The synthesis tool maps such an
+expression to one LUT4 whose contents are the constant. A register follows each layer. The
+scores are sums of single bits, built from adders, and the answer is found by comparing scores.
+\Cref{ch:lutnet} gives the details.
+
+The circuit has no weight memory, no multipliers and no program. The network is a property of
+the bitstream, so a new network needs a new build.
+
+\section{Comparison with the binary network}
+
+Both networks take the same binarized pixels. The binary network of \cref{ch:binary} stores
+\num{\BnnWeights} weight bits and reaches \BnnIntAcc\,\%. The table network stores
+\num{\LutTableBits} table bits, about an eighth as many, and reaches \LutAcc\,\%.
+
+They differ more in time than in size. The binary engine reads its weights row by row from a
+memory, and an image takes \num{\BnnClocks} clocks. The table network computes every neuron in
+the same clock, and an image takes \LutClocks{} clocks from the last input bit to the answer.
+\Cref{ch:dataflow} places the four designs on this scale between computing in time and
+computing in space.
+
+\section*{Exercises}
+
+\begin{exercise}
+Take $+1$ as true. Write the multilinear extension of the AND of two inputs as a polynomial in
+$x_1$ and $x_2$, starting from \cref{eq:mle}. Evaluate \cref{eq:mle-grad} at the four points of
+$\{-1, +1\}^2$ and say at which points a change of $x_1$ changes the output.
+\end{exercise}
+
+\begin{exercise}
+Let the inputs be independent random variables with values in $\{-1, +1\}$ and means
+$x_1, \dots, x_n \in [-1, 1]$. Show that the expected value of the table entry they address is
+$f(x)$ of \cref{eq:mle}. Use this to explain why $f$ stays between the smallest and the largest
+table entry on the whole cube $[-1, 1]^n$.
+\end{exercise}
+
+\begin{exercise}
+Give the 16-bit truth table, as four hexadecimal digits, of the neuron that outputs one when an
+odd number of its four inputs are one. Entry $k$ is bit $k$ of the table. Then prove that this
+function is not a threshold function.
+\end{exercise}
+
+\begin{exercise}
+A layer-1 neuron reads four pixels of a part of the image that is black in every training image.
+State which entries of its table are trained and what the neuron outputs in hardware. Then
+describe what happens at this neuron for a test image in which one of the four pixels is white,
+and what determines the output in that case.
+\end{exercise}
+
+\begin{exercise}
+A layer-2 neuron depends on at most 16 pixels. Give the largest number of pixels that one class
+score can depend on, and compare it with the \LutInBits{} pixels that the network reads. For a
+single pixel, estimate the number of layer-1 neurons that read it, assuming the patches are
+spread evenly.
+\end{exercise}
+
+\begin{exercise}
+Suppose the tables had six inputs, as the lookup tables of larger FPGAs do. Give the number of
+bits per table, the number of Boolean functions a table can hold, and the form of
+\cref{eq:mle-grad}. Each training image still trains one entry per table. Discuss what that
+means for the number of training images that reach each entry.
+\end{exercise}

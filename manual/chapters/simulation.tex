@@ -1,0 +1,184 @@
+\chapter{Simulation}\label{ch:simulation}
+
+A design is correct in this project when every value it computes equals the value that the
+software model computes, bit for bit. After this chapter you can explain why this criterion is
+both available and necessary here, describe the four levels at which the designs are simulated,
+write a check that is attached to a module from outside, and say what a passing regression does
+and does not show.
+
+\section{The reference}\label{sec:sim-reference}
+
+The arithmetic of every design is integer arithmetic that is exact by construction
+(\cref{sec:layer}). Two implementations of the same layer therefore agree in every bit or one of
+them is wrong. There is no tolerance to choose, and no question of how close is close enough.
+
+The function of each network exists three times.
+
+\begin{description}
+  \item[In the exporter] The script that exports a model also evaluates it with integer
+        arithmetic on all \num{\AccTestImages} test images. It writes the answers to a file, and
+        for the first images also the values of every layer. These are called the golden files.
+  \item[In the PC's software] A reference model in plain Lua reads the exported model files and
+        computes the same integers for any input. It is checked against the golden files, and
+        the software uses it to compare what the board computes, layer by layer.
+  \item[In hardware] The designs themselves.
+\end{description}
+
+A simulation or a board test passes when the hardware agrees with the reference on everything
+that is compared. The accuracy of a network is a property of the model and plays no part in the
+verdict.
+
+\begin{buildlesson}
+An early export of the binary network wrote the thresholds of the hidden layer to a part of the
+parameter memory that overlapped the constants of the output layer. The hidden bits were
+correct. Every score was off by about 700, by nearly the same amount for every class, so the
+largest score was usually still the right one, and 99.2\,\% of the answers agreed with the
+model. A test that had compared answers with a tolerance, or accuracy with accuracy, would have
+passed. The comparison of every score failed on the first image. The exporter now refuses a
+layout in which two blocks of parameters overlap.
+\end{buildlesson}
+
+\section{Four levels}\label{sec:sim-levels}
+
+The regression has 26 runs at four levels, and takes about a quarter of an hour.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{l p{0.36\textwidth} p{0.42\textwidth}}
+\toprule
+Level & Device under test & Stimulus and check \\
+\midrule
+Parts & a processing element, the RAM wrapper, the link, the status light, the generated package
+      & directed and random cases against the vendor's models of the primitives \\
+Engines & one engine with the processing elements and the requantizer, at the engine port
+      & random layers against a reference in the testbench, the exact number of clocks, refused operands \\
+Core & the whole core, driven through the link as the PC drives it
+      & the exported models on test images against the golden files, every memory region, every error of the link \\
+Pins & a whole bitstream at its pins, with the oscillator and the reset of the top level
+      & small networks, boot from a model of the flash chip. The same testbenches run on the routed netlist \\
+\bottomrule
+\end{tabular}
+\caption{The levels of the regression. \Cref{app:tools} lists the testbenches.}
+\label{tab:sim-levels}
+\end{table}
+
+The levels overlap on purpose. A fault in the requantizer is found at the level of the engines
+within seconds and with the failing value named. The same fault at the level of the core shows
+as a wrong digit after a minute. The lower levels find faults cheaply, and the upper levels show
+that the parts are connected as the lower levels assumed.
+
+\section{A reference inside the testbench}\label{sec:sim-random}
+
+The testbench of an engine fills the memories with random numbers, computes what the engine
+should produce, runs the engine and compares. For the fully connected engine the expected values
+are computed in a few lines.
+
+\excerpt{sim-ref}
+
+The testbench compares every output byte and every sum in the trace memory. It also compares
+the number of clocks that the engine took with the number that its schedule predicts.
+
+\excerpt{sim-clocks}
+
+The check of the clocks makes \cref{eq:matvec-clocks} a tested statement. A change that makes an
+engine a clock slower fails the regression, and has to be made on purpose.
+
+The same testbenches give the engine operands that it must refuse, and check that it reports
+the refusal one clock after its start and that no memory has changed.
+
+\section{Checks attached from outside}\label{sec:sim-assert}
+
+Some properties are not about values. The engine port has rules about when a signal may be
+high (\cref{sec:engport}). They are written once as assertions, in a module that is not part of
+any design.
+
+\excerpt{sim-assert}
+
+A bind statement attaches the checker to every instance of a module.
+
+\excerpt{sim-bind}
+
+The engines are checked in this way in every simulation in which they appear, in the test of
+one engine and in the test of the whole core, without a line in their sources. The last two
+lines watch the processing elements for a product that a load would drop, which is the rule of
+\cref{tab:rule6}.
+
+\excerpt{sim-lost}
+
+The regression counts a run as passed only if the testbench says so and the simulator has
+reported no error. A failed assertion therefore fails a run whose computed values are all
+correct. The reads of a block RAM in the clock of a write were of that kind
+(\cref{sec:row-rule}). The data of those reads were never used, so no value was wrong, and a
+rule was broken all the same.
+
+\section{The vendor's models}\label{sec:sim-vendor}
+
+The multiplier blocks, the block RAMs, the single-port RAMs and the oscillator are simulated
+with the models that Lattice supplies with its tools. This matters most for the primitives whose
+behaviour is configured by parameters. The processing elements are tested against the model of
+the multiplier block, with its registers and its accumulator as configured, and the RAM wrapper
+is tested against the model of the block RAM in each of its four shapes.
+
+A simulation in which a memory is an array of the language describes what the designer meant.
+The vendor's model describes the part. The row rule of \cref{sec:row-rule} is a property of the
+part, and an array knows nothing of it.
+
+\section{What a passing regression shows}\label{sec:sim-shows}
+
+A passing regression shows that the sources compute what the reference computes, for the cases
+that were run, with the primitives behaving as their models do and with every signal arriving
+within its clock.
+
+It does not show that the routed design meets its clock, because a simulation of the sources has
+no delays. It does not show that the chip behaves as the models do. And it shows nothing about a
+case that was not run. The first gap is closed by the timing analysis and by the simulation of
+the routed design (\cref{ch:postroute}), and the second by the test on the board
+(\cref{ch:board}). The third is narrowed by random stimulus and by the checks of the clock
+counts and of the port rules, which fail for whole classes of faults at once.
+
+\begin{buildlesson}
+Every simulation of the link ran with an SPI clock of 3~MHz, and the board ran at 5~MHz. The
+regression passed and the board passed, and no test had run the link under the conditions in
+which it was used (\cref{sec:link-rate}). A regression is a list of the cases somebody thought
+of. The conditions of use belong on that list by name: the clock rates, the tolerance of the
+oscillator and the sizes of the models.
+\end{buildlesson}
+
+\section*{Exercises}
+
+\begin{exercise}
+Write an assertion for the rule that an engine's \code{done} is high for one clock only, in the
+style of \cref{sec:sim-assert}. Then write one for the rule that the requantizer's valid output
+follows its valid input after four clocks.
+\end{exercise}
+
+\begin{exercise}
+The reference of \cref{sec:sim-random} uses a 64-bit integer for the sum. Give the largest
+magnitude that the sum of a layer with \num{2048} inputs can reach, and explain what would go
+wrong in the testbench with a 32-bit integer if the hardware had 32-bit accumulators.
+\end{exercise}
+
+\begin{exercise}
+Design a random test for the search for the largest value. State how you make sure that ties
+occur, since random 8-bit values rarely produce the same maximum twice among ten values, and how
+you check the rule for ties.
+\end{exercise}
+
+\begin{exercise}
+In the lesson of \cref{sec:sim-reference} the scores of all classes were shifted by nearly the
+same amount. Explain why the answer was then usually unchanged, and construct a pair of scores
+for which the shift changes the answer.
+\end{exercise}
+
+\begin{exercise}
+An engine passes its unit test and fails in the test of the core with an assertion that two
+engines are busy at once. Name the module that is most likely at fault, and explain why the
+unit test of the engine could not have found it.
+\end{exercise}
+
+\begin{exercise}
+List the conditions of use of the design \code{npu} that a regression should name, following the
+last lesson of this chapter. For each, say which testbench level of \cref{tab:sim-levels} should
+cover it.
+\end{exercise}

@@ -1,0 +1,151 @@
+\chapter{The labs}\label{ch:labs}
+
+The repository contains ten labs. Each one asks for a piece of work on the designs of this
+book, such as a proof turned into a program, a module, a schedule, a measurement or a
+correction. After
+this chapter you know what each lab asks for, what it needs, and how its result is judged.
+
+\section{How a lab works}\label{sec:lab-how}
+
+A lab is a folder \code{labs/NN-name}. It holds the handout as \code{README.md}, the files to
+complete, the files that are provided, and the check. The handout names the chapters to read
+first, states the task, and ends with questions for a written report.
+
+One command checks a lab.
+
+\begin{lstlisting}[style=plain]
+luajit tools/lab.lua 3
+\end{lstlisting}
+
+The command copies the folder of lab 3, runs the lab's check on the copy, and prints
+\texttt{PASS} or \texttt{FAIL} with the first thing that was wrong. A check consists of up to
+three kinds of test.
+
+\begin{itemize}
+  \item A program or a module is run against cases with known results. Modules are simulated
+        with the simulator that comes with Radiant, in a testbench that the lab provides.
+  \item Numbers that the handout asks for are compared with the expected ones. The folder holds
+        a fingerprint of each expected number, so the check can compare without the folder
+        giving the number away.
+  \item A design is built with Radiant, and a figure of its reports is compared with a limit.
+\end{itemize}
+
+The check decides whether the work does what was asked. The questions of the report ask why it
+does, what it costs and what follows from it, and no program judges those.
+
+\Cref{tab:labs} lists the labs with the part of the book they belong to and the tools they
+need. Every lab needs LuaJIT. Labs 1 and 2 go with the first part of the book, labs 3 and 4
+with the chapters on the engines, lab 5 with the link, labs 6 to 8 with the part on physical
+design, lab 9 with the part on verification, and lab 10 with the whole book.
+
+\begin{table}[ht]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{r l l l}
+\toprule
+Lab & Title & Subject & Needs \\
+\midrule
+1 & The accumulator bound of a layer & integer arithmetic & \\
+2 & Rescaling with a fixed-point multiplier & integer arithmetic, a module & simulator \\
+3 & Skipping the zeros & sparsity, a module & simulator \\
+4 & Two images in the convolution engine & a schedule & \\
+5 & A faster link & two clock domains & simulator \\
+6 & The autopsy of a slow path & timing & simulator, Radiant \\
+7 & Reading a seed sweep & statistics of builds & \\
+8 & The order of a sum & wiring & \\
+9 & Faults in a small engine & debugging & simulator \\
+10 & An engine of your own & the whole design & simulator \\
+\bottomrule
+\end{tabular}
+\caption{The labs. Labs 7, 8 and 10 have a second part that is not checked by a program and
+needs Radiant. The second part of lab 8 needs the Torch build as well, and that of lab 10 the
+board.}
+\label{tab:labs}
+\end{table}
+
+\section{The ten labs}\label{sec:lab-list}
+
+\paragraph{Lab 1, the accumulator bound of a layer.} The exporter proves how wide the
+accumulators of a model must be (\cref{sec:width}). The lab asks for the function that computes
+this bound from the weights of a layer, and for a second one that computes the range of the
+final sums when the inputs are not negative. Both are checked on twelve random layers, and they
+are then applied to the models of this book.
+
+\paragraph{Lab 2, rescaling with a fixed-point multiplier.} The designs rescale with a shift,
+which costs up to one bit of resolution (\cref{sec:rescale}). The lab asks for the general
+method as a module that multiplies the sum by a constant of 16 bits, with additions and shifts
+over several clocks, and then rounds, saturates and applies ReLU. The module must
+contain no multiplication operator and is simulated against \num{3000} random cases.
+
+\paragraph{Lab 3, skipping the zeros.} An input that is zero adds nothing to a sum, and the
+fully connected engine spends a clock on it all the same. The lab provides the inputs of both
+layers of the perceptron for 100 test images. It asks for the share of zeros, for the clocks per
+image of an engine that skips them, and for the circuit such an engine needs first, a scanner
+that turns a row of 64 flags into the positions of the set flags at one position per clock.
+
+\paragraph{Lab 4, two images in the convolution engine.} The fully connected engine computes for
+two images at once, and the convolution engine does not. The lab is a design study. It asks for a
+schedule in the sense of \cref{sec:spacetime} that serves two images with one requantizer and
+keeps the rules of the processing elements, for a proof that no shorter one exists, and for a
+decision, from numbers, whether the mode is worth its cells.
+
+\paragraph{Lab 5, a faster link.} The physical layer of the link samples SCK with the chip's
+clock, which limits the rate of the wire (\cref{sec:link-rate}). The lab asks for a physical
+layer in which SCK is a clock and only whole bytes cross between the two clock domains. The
+check is the link's own testbench at an SPI clock of 10~MHz, with the oscillator at its nominal
+frequency and at both ends of its tolerance, and at 1~MHz.
+
+\paragraph{Lab 6, the autopsy of a slow path.} The lab provides a requantizer that does all its
+work between two clock edges and reaches less than half of the clock rate that the lab asks
+for. The student reads the timing report as \cref{sec:path} describes, assigns every step of
+the slowest path to an operation of the module, and rebuilds the module as a pipeline. The check
+simulates the result and then builds it, and it passes at an Fmax of 40~MHz.
+
+\paragraph{Lab 7, reading a seed sweep.} The lab provides the clock frequencies of every seed of
+every design for three states of the sources. It asks for the statistics of \cref{ch:seeds} as
+functions, and for their use on the data to decide which of the changes to the sources moved
+the mean of a design by more than the seeds do. In its second part the student runs a sweep of twelve seeds.
+
+\paragraph{Lab 8, the order of a sum.} The order in which the neurons of a class enter their
+adder tree decided whether the table network could be routed (\cref{sec:route-experiment}). The
+lab provides the wiring of the published network and a model of wire length. It asks for an
+order that is 7\,\% better in the model than the published one. In its second part the student
+builds the network with that order and finds out whether the model was right about the chip.
+
+\paragraph{Lab 9, faults in a small engine.} The lab provides an engine that is not part of the
+design, with its specification and its testbench, and with several faults. The student finds
+each fault from the behaviour of the engine at its port, clock by clock, and corrects it. One of
+the faults leaves every result correct and is found by an assertion of the engine port alone
+(\cref{sec:sim-assert}).
+
+\paragraph{Lab 10, an engine of your own.} The lab takes a new instruction, the addition of the
+two activation buffers, through every step that the instructions of the design went through.
+Its first part asks for the entry in the interface definition and for the engine. The check
+generates the package from the definition with that entry, writes the test instructions with
+the assembler from the same entry, and simulates the engine at the engine port. In the second
+part the student gives the engine a slot in the platform, extends the regression, builds the
+design and runs a program on the board.
+
+\section{For the instructor}\label{sec:lab-instructor}
+
+The folder \code{instructor/} holds a solution for every lab, the expected numbers, the scripts
+that made the data files of the labs, and notes on what the labs showed when they were tried.
+The students' copy of the repository is the repository without that folder.
+
+\begin{lstlisting}[style=plain]
+luajit tools/lab.lua 6 --solution
+luajit tools/lab.lua all --solution
+\end{lstlisting}
+
+The first command checks the solution of one lab. The second is a regression of the labs
+themselves. For every lab it requires that the solution passes and that the lab as handed out
+fails, so a check that accepts unfinished work is noticed. It takes about half an hour, most of
+it for the simulations of lab 5 and the two builds of lab 6.
+
+Four of the labs contain data taken from this project's models and builds. Lab~3 has the
+activations of the perceptron, lab~7 the seed sweeps, lab~8 the wiring of the table network, and
+labs 1, 3 and 7 the expected results of their checks. Each data file names the script in
+\code{instructor/} that wrote it. After a change to the models or the designs the scripts are run
+again, and the answers of the instructor's folder are sealed again with the option
+\code{--seal} of the same tool.

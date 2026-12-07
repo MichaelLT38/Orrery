@@ -1,0 +1,12 @@
+n1 = 1024
+n2 = 500
+fan_in = 4
+group = 50
+w2 = 48
+order = anchor
+test_acc = 0.9429
+latency_cycles = 4
+in_row0 = 2
+in_col0 = 2
+in_rows = 24
+in_cols = 24

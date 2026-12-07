@@ -1,0 +1,387 @@
+\chapter{The link}\label{ch:link}
+
+The link carries bytes between the PC and the chip over three wires. After this chapter you can
+explain how a chip with its own clock receives a signal that is clocked by someone else, state
+what limits the rate of such a link and what a synchroniser's failure rate depends on, find the
+start of a frame in a stream of bits, derive what the checksum detects, and estimate how many
+images per second the link can carry.
+
+\section{Three wires and two clocks}\label{sec:link-wires}
+
+The link is an SPI connection in which the PC is the master. The PC drives a clock (SCK) and a
+data wire (MOSI), and the chip answers on a third wire (MISO). The PC changes MOSI at the falling
+edge of SCK, and both sides take their input at the rising edge. Bytes travel with the most
+significant bit first. The connection has no chip-select wire, for the reason given in
+\cref{sec:board}.
+
+On the PC side an FT232H chip produces the three signals from USB. The software sets its clock
+to \BoardSck~MHz.
+
+The chip does not use SCK as a clock. Its logic runs from its own oscillator at a nominal
+24~MHz, which has no fixed relation to SCK. The link treats SCK and MOSI as two slow signals and
+samples both with the chip's clock. A rising edge of SCK is recognised when a sample is high and
+the sample before it was low. This method is called oversampling. Everything behind the first
+few flip-flops then belongs to one clock domain, and the tools can analyse its timing.
+
+\section{Synchronisers}\label{sec:sync}
+
+A flip-flop that samples a signal while the signal changes can enter a state between zero and
+one, called metastable, and stay there for a time before it settles to one of the two values. A
+signal from another clock domain changes at arbitrary moments, so this cannot be prevented. It
+can be made harmless by giving the flip-flop time to settle before anything uses its output.
+
+The link passes each of the two inputs through two flip-flops in series. The first one samples
+the pin. The second one samples the first, one clock later. Only the second is used by logic.
+
+\excerpt{link-sync}
+
+The pair fails if the first flip-flop is still metastable when the second samples it. The mean
+time between such failures is~\cite{ginosar2011}
+\begin{equation}\label{eq:mtbf}
+  \mathrm{MTBF} = \frac{e^{S/\tau}}{T_W\, f_C\, f_D},
+\end{equation}
+where $S$ is the time the first flip-flop has to settle, $\tau$ is the time constant with which
+a metastable state decays, $T_W$ is the width of the window around the clock edge in which a
+change of the input causes metastability, $f_C$ is the sampling frequency and $f_D$ is the rate
+of changes of the input.
+
+The data sheet of the chip gives neither $\tau$ nor $T_W$, so \cref{eq:mtbf} cannot be evaluated
+for it. The equation still shows what a design controls. Here $f_C$ is 24~MHz, and SCK changes
+ten million times per second while the PC sends. The settling time $S$ is one clock period of
+41.7~ns less the delay of the wire between the two flip-flops and the setup time of the second.
+The failure rate depends on $S$ exponentially and on everything else linearly. With assumed
+values of $\tau = 0.5$~ns and $T_W = 1$~ns, both far slower than a flip-flop of this technology,
+and $S = 35$~ns, the exponent is 70 and the mean time between failures is $10^{25}$ seconds.
+
+\begin{designrule}
+Every signal that enters the chip from another clock domain passes through two flip-flops
+before it is used, and the output of the first flip-flop goes to the second and nowhere else.
+The two flip-flops should be placed next to each other, because the delay between them is
+subtracted from the settling time (\code{sck_s} and \code{mosi_s} in \code{rtl/link/spi_phy.sv}).
+\end{designrule}
+
+The first flip-flop of each pair violates its setup or hold time whenever the pin changes near a
+clock edge. This is by design. A simulation of the routed design reports these violations, and
+\cref{ch:postroute} describes how they are told apart from violations that matter.
+
+\section{How fast the link may run}\label{sec:link-rate}
+
+Oversampling limits the rate of SCK from two sides.
+
+\paragraph{Receiving.} The chip must see every level of SCK in at least one sample. A high or a low
+phase of SCK lasts half a period, so half a period of SCK must be longer than one period of the
+chip's clock, with a margin for the two clocks' jitter.
+
+\paragraph{Answering.} The stricter limit is on the way back. Let $T$ be the period of the chip's
+clock. After a rising edge of SCK the first flip-flop takes the new level within one period,
+the second flip-flop one period later, and the output register changes MISO one period after
+that. MISO therefore changes between $2T$ and $3T$ after the rising edge. The PC samples MISO at
+the next rising edge, so the period of SCK must satisfy
+\begin{equation}\label{eq:sck}
+  T_{\mathrm{SCK}} > 3\,T + t_{\mathrm{out}},
+\end{equation}
+where $t_{\mathrm{out}}$ collects the delay from the output register to the PC's input and the
+setup time there. One bit must last more than three clocks of the chip.
+
+\Cref{tab:link-margin} shows the link's testbench at the rates that the FT232H offers, with the
+chip's clock at its nominal frequency and at both ends of its tolerance. The simulation has no
+delays outside the chip, so $t_{\mathrm{out}} = 0$, and the runs fail where a bit lasts less
+than three clocks.
+
+\begin{table}[ht]
+\centering
+\input{generated/tab-link-margin}
+\caption{Clocks of the chip per bit on the wire, and the result of the link's testbench.
+Simulated on \LinkMarginDate{} by \texttt{tools/link\_margin.lua}.}
+\label{tab:link-margin}
+\end{table}
+
+At 5~MHz and with the slowest clock a bit lasts 4.32 clocks. \Cref{eq:sck} then leaves
+$200 - 3 \cdot 46.3 = 61$~ns for the delays outside the simulation. At 6~MHz it leaves 28~ns.
+The software uses 5~MHz.
+
+\begin{buildlesson}
+The first comment in the link's source said that SCK must not exceed an eighth of the chip's
+clock, and every testbench drove the link at 3~MHz. The software on the PC had been using 5~MHz
+since the first version, where a bit lasts fewer than five clocks. The board worked, and no
+simulation covered the rate at which it worked. The regression now runs the link's testbench at
+5~MHz with the clock nominal, slow and fast, and \cref{tab:link-margin} replaced the comment as
+the statement of the limit.
+\end{buildlesson}
+
+\section{Finding a frame}\label{sec:frames}
+
+With a chip select, the start of a transfer marks the first bit of the first byte. Without one,
+the receiver has only a stream of bits. The link finds its place in the stream with a
+synchronisation word of two bytes, \texttt{A5 C3}, that begins every frame.
+
+\excerpt{link-hunt}
+
+The last 16 received bits are kept in a shift register. While the link is between frames, every
+new bit is followed by a comparison of the register with the word. A match means that the next
+bit is the first bit of a byte, and the bit counter is set to zero. The word is therefore found
+at any position in the stream, and a link that has lost its place finds it again at the next
+frame.
+
+The search is switched off inside a frame. A payload may contain the bytes \texttt{A5 C3}
+without being taken for a new frame, and no byte needs to be escaped. Between frames the PC
+sends zeros, which cannot form the word.
+
+A frame and its reply have the same form:
+\begin{center}
+\begin{tabular}{l l}
+frame, PC to chip & \texttt{A5 C3}\quad command\quad length\quad payload\quad checksum \\
+reply, chip to PC & \texttt{5A}\quad command\quad length\quad body\quad checksum \\
+\end{tabular}
+\end{center}
+The length is one byte, so a payload has at most 255 bytes. When the chip has nothing to send it
+does not drive MISO, and the PC reads ones.
+
+The software on the PC builds a frame in three lines.
+
+\excerpt{link-host-frame}
+
+\section{Commands and replies}\label{sec:commands}
+
+The link has four commands, listed in \cref{ref:link}. Every frame receives one reply, and the
+replies of the four differ in when they can be sent.
+
+\begin{description}
+  \item[\code{WRITE}] The payload is an address and up to 252 bytes of data. The chip has no room
+        to hold a payload back until its checksum has arrived, so it stores each byte as it
+        comes. If the checksum then fails, the reply is an error and the PC sends the frame
+        again. Writing the same bytes twice does no harm.
+  \item[\code{READ}] The payload is an address and a count. The chip acts after the checksum has
+        matched and sends the bytes.
+  \item[\code{RUN}] The payload is the number of the first instruction and a flag byte. The chip
+        starts the program after the checksum has matched. The reply is sent when the program
+        ends, which is thousands of clocks later, and contains the result and the number of
+        clocks. Until then the PC keeps SCK running, with zeros or with other frames. One more
+        \code{RUN} may arrive in that time and waits its turn.
+  \item[\code{ECHO}] The chip returns the payload. The reply begins while the payload is still
+        arriving. If the frame's checksum then fails, the chip inverts the checksum of the reply,
+        and the PC discards the reply.
+\end{description}
+
+A frame that cannot be carried out is answered with the command code \texttt{EE} and one byte
+that says why. The reasons are a wrong checksum, an unknown command, an access that the address
+map does not allow, and an access that is not allowed while a program runs.
+
+\section{The checksum}\label{sec:crc}
+
+Every frame and every reply ends with a cyclic redundancy check of eight bits over the command,
+the length and the payload or body.
+
+Treat a message of $n$ bits as a polynomial $M(x)$ of degree below $n$ whose coefficients are the
+bits, with arithmetic modulo 2. The check is defined by the generator polynomial
+\begin{equation}\label{eq:crc-poly}
+  G(x) = x^8 + x^2 + x + 1 .
+\end{equation}
+The checksum $C(x)$ is the remainder of $M(x)\, x^8$ after division by $G(x)$, and the sender
+transmits $F(x) = M(x)\, x^8 + C(x)$. Subtraction and addition are the same operation modulo 2, so
+$F(x)$ is a multiple of $G(x)$.
+
+The receiver divides what it received by $G(x)$. A transmission error adds an error polynomial
+$E(x)$, with a one for every flipped bit, and the remainder of $F(x) + E(x)$ equals the remainder
+of $E(x)$. The error goes unnoticed if and only if $G(x)$ divides $E(x)$.
+
+\begin{proposition}\label{prop:crc}
+The check with the generator of \cref{eq:crc-poly} detects every error that flips one bit,
+every error that flips an odd number of bits, and every error whose flipped bits lie within
+eight consecutive positions.
+\end{proposition}
+\begin{proof}
+A single flipped bit is $E(x) = x^k$. Every multiple of $G(x)$ other than zero has at least two
+terms, because $G(x)$ has a constant term and a term of degree eight, so $x^k$ is not a multiple.
+For the second statement, $G(1) = 1 + 1 + 1 + 1 = 0$ modulo 2, so $x + 1$ divides $G(x)$ and
+therefore every multiple of $G(x)$. A polynomial that $x + 1$ divides has an even number of
+terms, and an error with an odd number of flipped bits has an odd number. For the third, an
+error within eight consecutive positions is $E(x) = x^k B(x)$ with $B(x)$ of degree at most seven
+and not zero. The constant term of $G(x)$ is one, so $G(x)$ has no factor $x$, and $G(x)$ divides
+$E(x)$ only if it divides $B(x)$, which has a lower degree.
+\end{proof}
+
+The proposition holds for a message of any length. Two flipped bits are detected if they are
+less than 127 positions apart and can be missed at a distance of 127 (\cref{ex:crc-two}).
+Koopman and Chakravarty~\cite{koopman2004} tabulate these limits for many generators. An error
+that damages a frame at random is missed with a probability of $2^{-8}$.
+
+\paragraph{The circuit.} Division by $G(x)$ is a shift register with feedback. For every message
+bit the register shifts by one position, and if the bit that leaves differs from the message
+bit, the constant \texttt{0x07}, which holds the low terms of $G(x)$, is added. The generated
+package contains this as a function that processes one byte:
+
+\excerpt{link-crc}
+
+The loop describes eight levels of exclusive-or gates, all evaluated in one clock. The framer
+applies the function once per received byte. It also runs the checksum of a frame through the register, and
+an intact frame leaves a remainder of zero, because $F(x)$ is a multiple of $G(x)$. The framer
+compares with zero and needs no copy of the received checksum.
+
+\section{The access check}\label{sec:access}
+
+Before a \code{WRITE} stores anything, the framer checks the whole access. Its first and its
+last byte must lie in one region, the bitstream must contain the region, the PC must be allowed
+to write it, and if a program is running the region must be one of the two that stay accessible.
+
+\excerpt{link-access}
+
+The test for the end of a region uses a property of the address map. Every region size is a
+power of two, so an offset lies past the end when one of its upper bits is set:
+
+\excerpt{link-beyond}
+
+\begin{buildlesson}
+The first version of this check looked up the size of the region and compared the last offset
+with it. The lookup and the 18-bit comparison in one clock were 22 levels of logic and the
+slowest path of two designs. With the OR of the upper bits the path is no longer among the
+slowest (\cref{ch:timing}). The generator of the package refuses a contract in which a region
+size is not a power of two, so the shortcut cannot become wrong without notice.
+\end{buildlesson}
+
+The link is slow compared with the chip's clock, and the framer uses that. A byte takes about
+38 clocks to arrive, so the check adds the length to the address in one clock and tests the
+sum in the next, long before the first data byte is complete.
+
+\section{Sending}\label{sec:link-tx}
+
+Replies pass through a queue of 512 bytes between the framer and the output shift register. The
+framer pushes a reply into the queue at the chip's speed, and the PC's clock pulls it out bit by
+bit. The checksum of a reply is computed from the bytes as they enter the queue, in one place for
+all kinds of reply.
+
+The chip drives MISO only while it sends a reply and for one byte after it. The rest of the time
+the pin is released, because the flash chip's output is connected to the same wire.
+
+\section{The PC's side}\label{sec:link-host}
+
+The FT232H transfers a block of bytes in both directions at once. For every byte that the PC
+sends it receives the byte that the chip sent in the same eight clocks of SCK. The software
+therefore puts many frames into one USB transfer, each followed by zeros that give the chip time
+to answer, and picks the replies out of the received block afterwards in their order. A
+\code{RUN} is followed by enough zeros to cover the program's run time, computed for a chip
+whose clock is 10\,\% slow.
+
+\paragraph{What the link costs.} At \BoardSck~MHz the wire carries \num{625000} bytes per second.
+An image of the perceptron is 784 bytes in four frames. With the frames' headers, the zeros for
+the four replies, the \code{RUN} frame and the zeros that cover the program, one image occupies
+about \num{1100} bytes on the wire, which is 1.76~ms. The chip computes for \NpuMicros{}~microseconds
+of that time. The measured rate is \num{\NpuLinkPerSecond} images per second, where the chip
+alone could compute \num{\NpuPerSecond}.
+
+\paragraph{Streaming.} The default design has a second input buffer, called staging, with two
+banks. The PC writes the next image into one bank while the program reads the other, so the
+zeros that cover the program are replaced by the next image. An image then occupies about 870
+bytes on the wire. The measured rate rises to \num{\NpuStreamLinkPerSecond} images per second.
+The designs with smaller inputs are faster for the same reason. The binary design receives 104
+bytes per image and reaches \num{\BnnLinkPerSecond} images per second, and the table network
+receives \LutInBytes{} bytes and reaches \num{\LutLinkPerSecond}.
+
+In every design the rate at which the board classifies images from the PC is set by the link.
+The arithmetic is several times faster.
+
+\section{A link over USB}\label{sec:link-usb}
+
+The Fomu, a second board with the same chip (\cref{sec:fomu}), has no FT232H. Its USB connector
+is wired to two pins of the FPGA, and each of its designs contains a USB device of the kind that
+the PC's operating system drives as a serial port. The frames and replies of
+\cref{sec:frames,sec:commands} travel unchanged as the data of that port. A second physical layer,
+\code{stream_phy}, takes the place of \code{spi_phy}, and the parameter \code{STREAM} of
+\code{link_core} chooses between them.
+
+On SPI the zeros that the PC sends after a frame do more than carry the reply. They keep the
+next frame away from the chip until the reply has been made, and they empty the reply queue at
+a fixed rate, one byte for every byte the PC sends. A byte stream does neither. The PC sends the
+next frame at once, the bytes of a USB packet arrive back to back, and USB takes the replies at
+its own rate, while the framer makes a \code{READ} reply at one byte every three clocks. The
+stream layer therefore keeps three rules.
+
+\begin{enumerate}
+  \item It passes on at most one byte every 32 clocks, because the framer was designed for a
+        link on which a byte takes more than 30 clocks (\cref{sec:access}).
+  \item It takes a byte only while the framer can receive one, that is while the framer is
+        idle or in the middle of a frame. While the framer answers, the USB core refuses further
+        data, and the PC's USB controller sends it again later.
+  \item It takes a byte only while the reply queue has room for a whole reply.
+\end{enumerate}
+
+The third rule follows from the size of the queue. Let $Q$ be the number of bytes the queue
+holds and $n_{\max}$ the longest reply body. A reply adds a marker, a command byte, a length
+byte and a checksum, so it occupies at most $n_{\max} + 4$ bytes. When the stream layer takes
+the last byte of a frame, nothing else enters the queue until that frame's reply is complete. The
+reply fits if the number $L$ of bytes waiting in the queue at that moment satisfies
+\begin{equation}
+  L \le Q - (n_{\max} + 4) = 512 - 259 = 253 .
+  \label{eq:stream-room}
+\end{equation}
+The design uses the threshold $L \le 252$, the free space of 260 bytes that the queue's
+\code{room} output reports, and applies it to every byte, so that an \code{ECHO}, whose reply
+grows by one byte for each byte received, is covered as well.
+
+The framer waits for room before each data byte of a \code{READ}, and it drops a header byte or a
+checksum byte that meets a full queue. On SPI the queue never fills while the PC sends, so the
+second case did not arise. On the Fomu it did, in the third of three \code{READ}s of 255 bytes sent
+in one transfer, until the third rule was added.
+
+The PC has rules of its own. It keeps at most \num{1536} bytes of replies on their way, so that a
+block of \code{READ} frames does not ask for more than the operating system's serial driver holds
+while the PC is still writing. A \code{RUN} followed by zeros becomes a barrier. On SPI those
+zeros cover the program's run time, so the next frame reaches a chip that is idle again. Over USB
+the PC waits for the reply of the \code{RUN} before it sends anything more, because a frame that
+arrived while the program ran and touched its buffers would be refused as busy. A \code{RUN}
+followed at once by another frame, as in streaming, is sent without waiting, and at most two
+\code{RUN}s are unanswered, the running one and the one in the chip's queue.
+
+\paragraph{What the link costs on the Fomu.} The perceptron classifies
+\num{\FomuNpuLinkPerSecond} images per second through USB with one image per run and
+\num{\FomuNpuStreamLinkPerSecond} when streaming. Through the FT232H the rates are
+\num{\NpuLinkPerSecond} and \num{\NpuStreamLinkPerSecond}. One image per run is slower on the
+Fomu because every \code{RUN} waits for its reply, which crosses USB once in each direction.
+
+\section*{Exercises}
+
+\begin{exercise}
+Evaluate \cref{eq:mtbf} for $\tau = 0.5$~ns, $T_W = 1$~ns, $f_C = 24$~MHz, $f_D = 10$~MHz and
+settling times $S$ of 35, 20 and 10~ns. Then give the factor by which a third flip-flop in
+series, which adds one clock period to $S$, changes the result.
+\end{exercise}
+
+\begin{exercise}
+A designer wants to use the link at 7.5~MHz and proposes to change MISO on the falling edge of
+the synchronised SCK, half a period earlier. Derive the condition that replaces \cref{eq:sck} and
+decide with \cref{tab:link-margin} whether 7.5~MHz would then work with a slow clock.
+\end{exercise}
+
+\begin{exercise}
+Compute the checksum of a frame with the command byte \texttt{01}, the length \texttt{01} and the
+payload byte \texttt{FF} by carrying out the function of \cref{sec:crc} by hand, starting from
+zero. Then show that the same procedure applied to the three bytes followed by the checksum
+ends in zero.
+\end{exercise}
+
+\begin{exercise}\label{ex:crc-two}
+The polynomial $x^{127} + 1$ is a multiple of $G(x)$. Use this to construct an error of two
+flipped bits that the check does not detect, and give the length in bytes of the shortest frame
+in which it fits. Then explain why two flipped bits that are less than 127 positions apart are
+always detected, given that no polynomial $x^k + 1$ with $0 < k < 127$ is a multiple of $G(x)$.
+\end{exercise}
+
+\begin{exercise}
+While the link searches for the synchronisation word, the PC sends random bits by mistake. Give
+the probability that a given position of the stream completes the word, and the expected number
+of bits until the first false match. Then explain why a false match does little harm in a link
+with a checksum.
+\end{exercise}
+
+\begin{exercise}
+A program runs for $N$ clocks. Give the number of zero bytes that the PC must send after the
+\code{RUN} frame so that the reply has arrived, for an SPI clock of \BoardSck~MHz and a chip
+clock that may be 10\,\% slow. Evaluate it for the perceptron's \num{\NpuClocks} clocks.
+\end{exercise}
+
+\begin{exercise}
+The stream layer takes a byte only while at most 252 bytes wait in the reply queue of 512 bytes.
+Suppose \code{READ} were limited to 127 bytes. Give the threshold that \cref{eq:stream-room} then
+allows, and the largest number of complete \code{READ} replies of 127 bytes that the queue can
+hold at once.
+\end{exercise}

@@ -1,0 +1,192 @@
+\chapter{The convolution engine}\label{ch:conv}
+
+The engine named \code{CONV} computes a $3 \times 3$ convolution with eight output channels,
+requantizes it, and pools it, all in one pass over the image. After this chapter you can follow
+a pixel from the activation buffer through the eight multipliers, explain how the engine finds
+the nine pixels of each window without a copy of the image, and describe how it pools a stream
+of values with one small memory.
+
+The mathematics of the layer is in \cref{ch:convolution}, and the reasons for its schedule are in
+\cref{sec:spacetime}. This chapter describes the circuit.
+
+\section{The phases of a layer}\label{sec:cv-phases}
+
+For an image with $p$ output positions the engine runs for $10p + 37$ clocks in four phases.
+
+\begin{center}
+\begin{tabular}{l r p{0.6\textwidth}}
+\toprule
+Phase & Clocks & \\
+\midrule
+Load  & 10    & nine rows of weights are read and stored beside the multipliers \\
+Run   & $10p$ & nine taps and one free clock per position \\
+Flush & 10    & one more start of a sum, so that the last position is handed over \\
+Drain & 17    & the last values pass through the requantizer and the pooling \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The chip's counters report \num{\ImcolConvClocks} engine clocks for the layer of the network of
+this book, which has \ImcolPositions{} positions.
+
+\section{The weights}\label{sec:cv-weights}
+
+The layer has nine weights per channel. In the weight memory they occupy nine rows. Row $t$
+holds weight $t$ of all eight channels, one per lane, so that a row read delivers one tap for
+every multiplier.
+
+In the load phase the engine reads the nine rows once and writes each into a small memory beside
+each multiplier, at address $t$. The eight small memories are written at the same time, one tap
+per clock. For the rest of the layer the weight memory is not used.
+
+\excerpt{cv-chain}
+
+During the run phase each small memory is read with the tap number of the pixel that will reach
+its multiplier in the next clock. A read takes one clock, so the weight and the pixel arrive
+together. The memories are written only in the load phase and read only in the run phase, which
+satisfies the row rule of \cref{sec:row-rule}.
+
+\section{Walking the window}\label{sec:cv-walker}
+
+Each output position needs the nine pixels of its window (\cref{eq:conv-dot}). The engine reads
+them from the image where it lies, one per clock, and keeps two addresses for this: the address
+of the window's top-left pixel and the address of the present tap.
+
+\excerpt{cv-walker}
+
+Within a row of the window the tap address increases by one. After taps 2 and 5 it has to move
+from the end of one window row to the start of the next, which is one image row further and two
+pixels back, an increase of the image width minus two. That number is the output width, which
+the engine has stored anyway. After tap 8 the window moves to the next position. Its top-left
+address increases by one, or by three at the end of an image row, where the two last columns
+cannot hold the top-left pixel of a window.
+
+Clock 9 of each position carries no tap. It is the clock that the processing elements need
+before a new sum (\cref{tab:rule6}), and the engine uses it to move the window.
+
+\begin{buildlesson}
+An earlier form of the engine stored the nine offsets of the taps in registers and selected one
+of them per clock. That was 99 flip-flops and a multiplexer with nine inputs for a sequence of
+additions that needs two constants. The address walker replaced it with two registers and one
+adder. On this chip a flip-flop occupies a logic cell even when no logic precedes it
+(\cref{sec:cell}), so a register that can be replaced by arithmetic on a neighbour is worth
+replacing.
+\end{buildlesson}
+
+\section{The chain}\label{sec:cv-chain}
+
+The pixel that arrives from the activation buffer goes to the first multiplier and into a
+register, from that register to the second multiplier and into the next register, and so on.
+Multiplier $L$ sees every pixel $L$ clocks after multiplier 0. A tag travels with the pixel
+through a parallel chain of registers. It says whether the pixel is valid, whether it is the
+first tap of a position, whether a position came before, and which tap it is.
+
+The excerpt of \cref{sec:cv-weights} shows how each multiplier uses the tag at its own stage. The
+valid bit is the enable of the multiplier, and the first-tap bit starts a new sum.
+
+\section{Handing over}\label{sec:cv-handoff}
+
+When the first tap of a position arrives at multiplier $L$, the sum of the position before is
+complete in that multiplier. In the same clock the multiplier starts its next sum and the engine
+hands the finished sum to the requantizer.
+
+\excerpt{cv-handoff}
+
+At most one stage of the chain holds a first tap in any clock, because first taps are ten clocks
+apart and the chain has eight stages (\cref{prop:skew}). The loop therefore finds at most one
+lane.
+
+One read of the parameter memory serves both actions. The new sum of lane $L$ needs the start
+value of channel $L$. The finished sum of lane $L$ is the sum of the same channel, and in a build
+whose requantizer adds the start value, it needs the same word.
+
+\section{Pooling a stream}\label{sec:cv-pool}
+
+The requantized values leave the requantizer in the order in which the sums were handed over:
+position after position in the order of the image, and within a position channel 0 to 7. The
+pooling of \cref{eq:pool} combines four positions that are not neighbours in this order. Two are
+next to each other in one image row, and the other two are one image row later.
+
+The engine keeps one value per pooled column and channel in a row buffer. A value that arrives
+is treated according to its place in its block.
+
+\begin{itemize}
+  \item The top-left value of a block is stored.
+  \item Each of the other three is compared with the stored value, and the larger one is stored.
+  \item With the bottom-right value the block is complete, and the larger one is also written
+        to the destination buffer.
+\end{itemize}
+
+\excerpt{cv-pool}
+
+The buffer is read in the clock in which a value arrives and written one clock later. The eight
+channels of a position arrive in eight consecutive clocks, so the write for one channel can
+coincide with the read for the next. The two are at different addresses, and the buffer has 128
+words in a block RAM whose rows are single words, so the row rule holds.
+
+The pooled values are complete in the order of the pooled image, channel after channel. The
+destination address is a counter. Without the pooling flag every requantized value is written as
+it arrives, with the same counter.
+
+\section{Limits}\label{sec:cv-limits}
+
+The engine accepts images up to 32 pixels wide and 63 high. The width is limited by the row
+buffer, which holds 16 pooled columns. The engine refuses sizes outside this range, an odd size
+with pooling, and the general errors of \cref{sec:seq-errors}.
+
+One condition is not tested by the engine. The output must fit the destination buffer of
+\num{2048} bytes, and that depends on the product of the output width and the output height.
+Testing it would take a multiplier that the engine does not otherwise need. The assembler on
+the PC tests it when it builds the instruction. The same division applies to all engines. An
+engine refuses every operand that is out of range by itself, which costs a comparison, and the
+assembler tests the conditions on products of operands. \Cref{ref:instr} lists both kinds for
+every instruction.
+
+\section{Cost}
+
+The engine occupies \CnnCellsConv{} logic cells in the design \code{npu_cnn}, of
+\num{\CnnSynthCells} that synthesis reports, and nine block RAMs. Like the fully connected
+engine it contains no arithmetic beyond counters and one comparison for the pooling.
+
+\section*{Exercises}
+
+\begin{exercise}
+For an image 6 pixels wide and 5 high, list the addresses of the nine taps of the first two
+positions and of the first position of the second output row, starting from address 0. Check
+them against the increments of \cref{sec:cv-walker}.
+\end{exercise}
+
+\begin{exercise}
+The flush phase lasts ten clocks and the drain phase 17. The last first-tap tag is created in the
+first clock of the flush phase and needs two clocks to reach the first stage of the chain. Find
+the clock, counted from that first clock, in which the last value is written to the destination
+buffer, using the length of the chain, the latency of the requantizer (\cref{tab:rule6}) and the
+two registers of the pooling stage. State how many of the 37 fixed clocks could be saved, and
+what share of the layer's \num{\ImcolConvClocks} clocks that would be.
+\end{exercise}
+
+\begin{exercise}
+Show that the row buffer is never read and written at the same address in one clock. Use the
+order in which values arrive and the fact that positions are ten clocks apart. Then say what
+would change if the engine had ten multipliers and ten channels.
+\end{exercise}
+
+\begin{exercise}
+The row buffer holds the running maximum of the upper row of each block and also of the left
+value of the lower row. Explain why one word per pooled column and channel is enough for both,
+and give the number of words that pooling over blocks of $3 \times 3$ would need for the same
+image.
+\end{exercise}
+
+\begin{exercise}
+The engine could test whether its output fits the destination buffer. Give the widths of the two
+factors and of their product for the largest image the engine accepts, and estimate the logic
+cells of the multiplier from \cref{sec:cell}. Then name two ways to make the test without a
+multiplier, at the price of refusing some layers that would fit.
+\end{exercise}
+
+\begin{exercise}
+A convolution with two input channels has 18 weights per output channel. Describe the changes to
+the weight memories, to the address walker and to the period of ten clocks. Give the utilisation
+of the new schedule.
+\end{exercise}

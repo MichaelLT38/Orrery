@@ -1,0 +1,207 @@
+# Fomu PVT (iCE40UP5K-UWG30). Written by tools/fomu_pdc.lua; edit that file, not this one.
+# Pins from the Fomu project's fomu-pvt.pcf (im-tomu/fomu-workshop).
+ldc_set_location -site {F4} [get_ports clki]
+ldc_set_location -site {A1} [get_ports usb_dp]
+ldc_set_location -site {A2} [get_ports usb_dn]
+ldc_set_location -site {A4} [get_ports usb_dp_pu]
+ldc_set_location -site {A5} [get_ports rgb0]
+ldc_set_location -site {B5} [get_ports rgb1]
+ldc_set_location -site {C5} [get_ports rgb2]
+# The 48 MHz crystal oscillator, and the design's clock at half of it. A crystal needs no margin
+# for tolerance, unlike the internal oscillator of the UPduino designs.
+create_clock -name {clk48} -period 20.833 [get_ports clki]
+create_clock -name {clk24} -period 41.667 [get_nets u_top/clk24]
+set_clock_groups -asynchronous -group [get_clocks clk48] -group [get_clocks clk24]
+# The USB core's registers that change only on its enable: four clocks between them (tools/fomu_pdc.lua)
+set_multicycle_path -setup -from [get_pins {
+  u_top/u_usb/u_cdc/u_ctrl_endp/*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_req_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_data_ack_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/delay_cnt_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/out_err_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/out_eop_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/phy_state_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/pid_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/addr_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/endp_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/data_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/crc16_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_toggle_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/out_toggle_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_zlp_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_byte_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/cnt_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/state_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/dp_pu_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/bus_reset_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_valid_qq*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_err_qq*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_eop_qq*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_tx/*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/in_first_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_fifo_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_last_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_fifo_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_last_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_nak_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/*out_first_q*.ff_inst/Q
+}] -to [get_pins {
+  u_top/u_usb/u_cdc/u_ctrl_endp/*.ff_inst/D
+  u_top/u_usb/u_cdc/u_ctrl_endp/*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_req_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_req_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_data_ack_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_data_ack_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/delay_cnt_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/delay_cnt_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/out_err_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/out_err_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/out_eop_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/out_eop_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/phy_state_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/phy_state_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/pid_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/pid_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/addr_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/addr_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/endp_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/endp_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/data_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/data_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/crc16_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/crc16_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_toggle_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_toggle_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/out_toggle_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/out_toggle_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_zlp_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_zlp_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_byte_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_byte_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/cnt_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/cnt_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/state_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/state_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/dp_pu_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/dp_pu_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/bus_reset_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/bus_reset_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_valid_qq*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_valid_qq*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_err_qq*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_err_qq*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_eop_qq*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_eop_qq*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_tx/*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_tx/*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/in_first_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/in_first_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_fifo_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_fifo_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_last_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_last_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_fifo_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_fifo_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_last_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_last_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_nak_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_nak_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/*out_first_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/*out_first_q*.ff_inst/SP
+}] 4
+set_multicycle_path -hold -from [get_pins {
+  u_top/u_usb/u_cdc/u_ctrl_endp/*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_req_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_data_ack_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/delay_cnt_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/out_err_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/out_eop_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/phy_state_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/pid_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/addr_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/endp_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/data_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/crc16_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_toggle_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/out_toggle_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_zlp_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/in_byte_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/cnt_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/state_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/dp_pu_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/bus_reset_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_valid_qq*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_err_qq*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_eop_qq*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_sie/u_phy_tx/*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/in_first_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_fifo_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_last_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_fifo_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_last_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_nak_q*.ff_inst/Q
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/*out_first_q*.ff_inst/Q
+}] -to [get_pins {
+  u_top/u_usb/u_cdc/u_ctrl_endp/*.ff_inst/D
+  u_top/u_usb/u_cdc/u_ctrl_endp/*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_req_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_req_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_data_ack_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_data_ack_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/delay_cnt_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/delay_cnt_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/out_err_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/out_err_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/out_eop_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/out_eop_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/phy_state_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/phy_state_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/pid_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/pid_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/addr_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/addr_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/endp_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/endp_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/data_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/data_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/crc16_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/crc16_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_toggle_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_toggle_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/out_toggle_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/out_toggle_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_zlp_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_zlp_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/in_byte_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/in_byte_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/cnt_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/cnt_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/state_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/state_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/dp_pu_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/dp_pu_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/bus_reset_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/bus_reset_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_valid_qq*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_valid_qq*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_err_qq*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_err_qq*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_eop_qq*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_rx/rx_eop_qq*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_sie/u_phy_tx/*.ff_inst/D
+  u_top/u_usb/u_cdc/u_sie/u_phy_tx/*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/in_first_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/in_first_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_fifo_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_fifo_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_last_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_in_fifo/*in_last_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_fifo_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_fifo_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_last_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_last_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_nak_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/out_nak_q*.ff_inst/SP
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/*out_first_q*.ff_inst/D
+  u_top/u_usb/u_cdc/u_bulk_endps?0?.u_bulk_endp/u_out_fifo/*out_first_q*.ff_inst/SP
+}] 3

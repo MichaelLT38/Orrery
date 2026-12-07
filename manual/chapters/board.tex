@@ -1,0 +1,267 @@
+\chapter{On the board}\label{ch:board}
+
+The last test is the chip itself. After this chapter you can describe how a design gets onto the
+board and how the board is compared with the software model, read the measured results of the
+four designs side by side, and say what a pass on the board proves and what it has failed to
+show in this project.
+
+\section{Writing a design to the board}\label{sec:board-program}
+
+A design is written into the flash chip, from which the FPGA configures itself
+(\cref{sec:board}). The software on the PC does this through the FT232H in five steps. It holds
+the FPGA in reset, so that the FPGA lets go of the shared wires. It erases the blocks of the
+flash that the data will occupy. It writes the data in pages of 256 bytes. It reads all of it
+back and compares. Then it releases the wires and the reset and waits for the FPGA to report
+that it has configured. The whole procedure takes about a second for a bitstream.
+
+The comparison after writing is part of the procedure and cannot be skipped. A design that was
+not written correctly would otherwise be found by the failure of some later test, at a place
+that says nothing about the cause.
+
+\begin{buildlesson}
+The programming tool that comes with Radiant could not be used with this board. It reported a
+successful operation after zero seconds and had written nothing, because it could not open the
+board's USB chip. The project therefore has its own programmer, and that programmer reads back
+every byte.
+\end{buildlesson}
+
+\section{The board test}\label{sec:board-test}
+
+One command writes each of the four designs to the board in turn and compares it with the
+software model.
+
+\begin{lstlisting}[style=plain]
+luajit host/cli.lua board-test
+\end{lstlisting}
+
+For each design the test loads the model, sends the \num{\NpuImages} test images of the MNIST
+data set~\cite{lecun1998}, and compares every answer of the board with the answer in the golden
+file of the model (\cref{sec:sim-reference}). \Cref{tab:board} gives the result of the run of
+\BoardDate, in which \BoardChecks{} of \BoardChecksTotal{} checks passed.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-board}
+\caption{The board against the software model on the MNIST test images. ``Identical'' counts the
+images for which the board and the model give the same answer.}
+\label{tab:board}
+\end{table}
+
+Every answer of every design is identical to the model's. This includes the wrong answers. The
+perceptron misclassifies \NpuWrong{} of the \num{\NpuImages} images, and the board misclassifies
+the same \NpuWrong{} in the same way.
+
+The row with 16-bit accumulators shows the same thing more strongly. With the accumulators cut to
+16 bits the network is right for \MlpAccSixteenAcc\,\% of the images, barely better than chance,
+and its answers are still identical to the model's for all \num{\NpuImages} images. The software
+model of an accumulator that is too narrow (\cref{sec:width}) predicts every one of the wrong
+answers.
+
+\paragraph{Layer by layer.} Identical answers leave room for errors that cancel. For 200 images
+the test therefore runs each network one layer at a time and reads back everything that the
+layer wrote: every output byte, every bit of a binary layer and every sum in the trace memory.
+\Cref{tab:layers} counts the values that were compared.
+
+\begin{table}[ht]
+\centering
+\input{generated/tab-layers}
+\caption{Values read back from the board after single layers and compared with the reference
+model.}
+\label{tab:layers}
+\end{table}
+
+\paragraph{The rest of the test.} For the default design the test also writes the model to the
+flash, restarts the board and checks that the boot loader reports the model as loaded and all
+\MlpSelfTests{} of its self tests as passed. It runs the modes with two images per run and with
+streaming. And for each design it starts a program and reads the state of the status light from
+the \code{STATUS} register at five moments, to check the two durations of \cref{sec:led}.
+
+\section{Results}\label{sec:results}
+
+The following three tables put the four designs side by side. Every number in them is read from
+a file that a tool wrote: the model files, the build reports and the record of the board test.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-models}
+\caption{The models. A weight of the table network is one truth table of 16 bits. ``Others'' are
+the start values, thresholds and biases, with their width in bits. ``Stored'' is what the chip
+holds for the model: weight rows as the memory stores them, parameters and program.}
+\label{tab:models}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-hardware}
+\caption{The hardware. ``Share'' is the share of the chip's \num{5280} logic cells. ``Engine'' and
+``platform'' are the cells that synthesis reports for the modules that compute and for the rest
+(\cref{sec:flow-modules}). The last two columns give Fmax in megahertz, for the build with seed 1
+and as mean and standard deviation over eight placement seeds (\cref{ch:seeds}).}
+\label{tab:hardware}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-speed}
+\caption{Speed. ``Chip'' is the clock frequency divided by the clocks per image. ``Link'' is
+measured on the PC and includes sending every image at an SPI clock of \BoardSck~MHz.}
+\label{tab:speed}
+\end{table}
+
+A few readings of the tables.
+
+\begin{itemize}
+  \item Accuracy falls from the perceptron to the table network by \AccuracySpread{} percentage points,
+        while the model shrinks from \num{\NpuModelBits} bits to \num{\LutModelBits}.
+  \item The three designs with a program differ little in size, because most of each is
+        platform. The table network is the largest design and has the smallest model.
+  \item On the chip, the table network is faster than the others by a factor of several hundred.
+        Through the link the factor is less than ten, because the link sets the rate
+        (\cref{sec:link-host}).
+  \item The design with the highest accuracy is not the one with the most products per image,
+        and the design with the most cells is not the one with the largest model. Each of the
+        four is at a different point between accuracy, size, time and energy, and
+        \cref{tab:preface} shows the four points.
+\end{itemize}
+
+\section{The chip measures itself}\label{sec:board-counters}
+
+The numbers of clocks in \cref{tab:speed} are not measured with a stopwatch. The sequencer counts
+the clocks of every program, and the \code{RUN} command returns the count with the result. Two
+more counters of the platform record the clocks in which an engine was busy and the clocks in
+which the multipliers were given operands. The utilisation figures of \cref{sec:util} are read
+from them.
+
+A counter costs 32 flip-flops and an adder, and it turns a property of the design that would
+otherwise be argued from the source into one that is read from the board. The command
+\texttt{luajit host/cli.lua status} prints all of them.
+
+\section{What a pass on the board shows}\label{sec:board-shows}
+
+A pass shows that one chip, at the temperature of one desk, computed what the model computes on
+\num{\NpuImages} images. It is the only test that includes the chip, the oscillator, the wires
+and the software on the PC together.
+
+It is also the weakest test in one respect. The chip does whatever it does for behaviour that
+its specification leaves undefined, and the test cannot tell defined from undefined. The design
+of the first version passed this test on every image while it broke the row rule of the block
+RAM in four places (\cref{sec:row-rule}). This chip returned the old data, which happened to be
+what the design expected. Another chip, or the same chip under other conditions, is not obliged
+to.
+
+The three kinds of test of this part therefore have different blind spots. The regression does
+not see the chip or the delays. The simulation of the routed design sees the delays and the
+vendor's models, on short runs. The board sees everything at once and only as it happens to be.
+A design is finished when all three pass and when each failure that occurred has been explained.
+
+\section{The same designs on a Fomu}\label{sec:fomu}
+
+The Fomu PVT carries the same iCE40UP5K in a package of 30 balls, inside a plastic case that
+fits into a USB socket. Besides the FPGA it has a 48~MHz crystal, a flash chip and an RGB LED,
+and its USB connector is wired to two pins of the FPGA. Its flash holds a boot loader, Foboot,
+which the FPGA starts at power-up and which takes a design from the PC over USB.
+
+Each of the four designs was built for the Fomu with four changes.
+
+\begin{itemize}
+  \item A USB device in the fabric, which the PC drives as a serial port (\cref{sec:link-usb}).
+        Its core comes from an open-source project under the MIT licence and occupies about
+        \num{\FomuUsbLut} logic cells and no block RAM.
+  \item Two clocks. The USB core runs at the crystal's 48~MHz and samples each bit of the
+        12~Mbit/s bus four times. The rest of the design runs at 24~MHz, half of it.
+  \item No boot loader for a model, because the flash belongs to Foboot. The PC loads every
+        model over USB. Instead, a bit of the \code{CONTROL} register starts Foboot again, so
+        that the PC can load another design without the Fomu being unplugged.
+  \item A smaller table network. The one of \cref{ch:lutnet} does not fit beside the USB
+        core. The Fomu's network has \num{\FomuLutNone} and \num{\FomuLutNtwo} tables in its two
+        layers, with groups of \FomuLutGroup{} per digit, and reaches \FomuLutTestAcc\,\% on the
+        test set.
+\end{itemize}
+
+\Cref{tab:fomu} compares the two boards.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-fomu}
+\caption{The four designs on a Fomu PVT, with the logic cells and the images per second of the
+same designs on the UPduino beside them. The chip has \num{\ChipLut} logic cells. The two
+$F_{\max}$ columns, in megahertz, are those of the USB clock (constraint 48~MHz) and of the
+design clock (24~MHz), for one build. ``Identical'' counts the test images, of
+\num{\FomuNpuImages}, on which the Fomu gave the same answer as the model. The rates are measured
+on the PC, through USB on the Fomu and through the FT232H on the UPduino.}
+\label{tab:fomu}
+\end{table}
+
+The USB core changes most of its registers only once in four clocks of 48~MHz. Without a
+constraint that says so, the timing analysis treats every path between those registers as a
+path of one clock and fails in the core. The constraint lists the registers whose every
+assignment is enabled once in four clocks, checked in the core's source, and gives the paths
+between them four clocks (\cref{ch:timing}).
+
+The Fomu's LED sits inside the case and is lit all the time at 4~mA per colour, where the
+UPduino's open LED is lit 6\,\% of the time at 2~mA. The colours mean the same on both boards.
+
+\begin{buildlesson}
+Radiant writes bitstreams with warm boot disabled. The designs contained the \code{WARMBOOT} block
+that returns to Foboot, the register bit was set, and the design kept running. The option
+``Enable Warm Boot'' of the bitstream step makes the block work, and the build sets it for the
+Fomu designs.
+\end{buildlesson}
+
+\begin{buildlesson}
+The simulation of the USB link passed before the Fomu was on the desk, and the Fomu failed the
+first large transfer. The testbench had sent one frame at a time and waited for each reply, as
+the USB host model does, so the reply queue never filled and no frame arrived while the framer
+was answering. The two rules of \cref{sec:link-usb} came from the board, and the testbench now
+sends several frames in one transfer, with the queue overflowing if the third rule is removed.
+Writing that test found a fault in the testbench itself. Its clock was written as
+\texttt{1000/48}, which Verilog evaluates as the integer 20, so the simulated device ran 3.7\,\%
+fast against the host model, and a packet with a long run of ones failed its checksum.
+\end{buildlesson}
+
+\section*{Exercises}
+
+\begin{exercise}
+The perceptron's accuracy on the board is \NpuTestAcc\,\%. State how many of the \num{\NpuImages}
+images are misclassified, and explain why a board that misclassified one fewer would have failed
+the board test.
+\end{exercise}
+
+\begin{exercise}
+A board gives the same answers as the model on all test images, and one of the values read back
+in the layer-by-layer check differs. Give an example of an error in a hidden layer of the
+perceptron that changes a value and leaves the answer unchanged.
+\end{exercise}
+
+\begin{exercise}
+From \cref{tab:speed}, compute for each design the share of the time per image that is spent
+computing when images come through the link. Then compute the rate through the link that the
+default design would reach if its computation took no time at all.
+\end{exercise}
+
+\begin{exercise}
+From \cref{tab:models,tab:hardware}, compute for each design the number of logic cells per
+\num{1000} bits of model. Explain what this ratio says about where each design keeps its model.
+\end{exercise}
+
+\begin{exercise}
+The board test runs at the temperature of a room. The timing analysis is made for 100 degrees
+Celsius. List the properties of the design that the board test confirms at room temperature
+only, and for each the step of \cref{ch:timing,ch:postroute} that covers the other conditions.
+\end{exercise}
+
+\begin{exercise}
+Propose a counter that the platform does not have and that would settle a question raised in
+this book. State the question, what the counter counts, and what it would cost.
+\end{exercise}
+
+\begin{exercise}
+From \cref{tab:fomu}, compute for each design the logic cells that the Fomu version needs beyond
+the UPduino version, and explain why the difference is not the same in all four designs. Then
+give the share of the chip that the USB core occupies.
+\end{exercise}

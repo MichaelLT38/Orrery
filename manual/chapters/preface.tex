@@ -1,0 +1,97 @@
+\chapter{Preface}
+
+This book describes four digital circuits that recognise handwritten digits. Each of them
+implements a small neural network on the same FPGA, a Lattice iCE40UP5K on the UPduino~3.0 board.
+The four differ in how the numbers of the network are represented and in how its arithmetic is
+arranged in time and on the chip.
+
+\begin{description}
+  \item[\code{npu}] A network of two fully connected layers with 8-bit integer weights. Eight
+        multipliers compute eight outputs at a time while the inputs pass by one per clock.
+  \item[\code{npu_cnn}] A convolution followed by a fully connected layer, on the same eight
+        multipliers. The convolution keeps its weights in place and moves the pixels past them.
+  \item[\code{npu_bnn}] A network whose weights and activations are single bits. A multiplication
+        becomes an exclusive-or and a sum becomes a count of ones, so the design needs no multiplier.
+  \item[\code{lutnet}] A network that is trained as a set of truth tables. Each neuron is one logic
+        cell of the FPGA, and the trained network is the circuit.
+\end{description}
+
+\Cref{tab:preface} gives the measured result of each design. The chip has \num{\ChipLut} logic
+cells, eight multipliers, 30 block memories of 4~kilobits and four memories of 256~kilobits.
+Because the chip is small, every decision in a design has a measurable effect on its size, its
+speed or its accuracy, and the whole of each design can be read in an afternoon.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{l l r r r r}
+\toprule
+Design & Network & Accuracy & Cells & Clocks & Energy \\
+\midrule
+\code{npu}     & two layers, 8-bit weights      & \NpuTestAcc\,\% & \num{\NpuLut} & \num{\NpuClocks} & \NpuEnergy \\
+\code{npu_cnn} & convolution, 8-bit weights     & \CnnTestAcc\,\% & \num{\CnnLut} & \num{\CnnClocks} & \CnnEnergy \\
+\code{npu_bnn} & two layers, 1-bit weights      & \BnnTestAcc\,\% & \num{\BnnLut} & \num{\BnnClocks} & \BnnEnergy \\
+\code{lutnet}  & two layers of truth tables     & \LutTestAcc\,\% & \num{\LutLut} & \num{\LutClocks} & at least \LutEnergy \\
+\bottomrule
+\end{tabular}
+\caption{The four designs. Accuracy is the share of the \num{\NpuImages} MNIST test images
+that the board classifies correctly. Cells are the logic cells in use, of \num{\ChipLut}. Clocks
+are the clocks of the 24~MHz clock that one image takes. The energy per image is an estimate
+(\cref{ch:power}).}
+\label{tab:preface}
+\end{table}
+
+\section*{The reader}
+
+The book is written for engineering students who are comfortable with mathematics and have
+written some hardware description language. It assumes no knowledge of neural-network
+accelerators. Derivations are given in full, and each one ends at a decision in the hardware.
+
+\section*{The parts}
+
+Part~I contains the mathematics. It turns each of the four networks into the integer or Boolean
+operations that the hardware performs, and it proves the bounds that the hardware relies on.
+Part~II describes the chip, the possible orders of a layer's arithmetic, and the structure that
+all four designs share. Part~III collects the SystemVerilog patterns that the later parts use.
+Parts~IV and~V go through the hardware module by module. Part~VI treats physical design, which
+is the work of making a design fit the chip, route and meet its clock. Part~VII describes how
+the designs are verified. Part~VIII contains the labs.
+
+A reader who wants to build something first can start with the quick start, which is a separate
+sheet, and read Part~II next.
+
+\section*{Where the numbers come from}
+
+No number in this book that describes the designs was typed by hand. Cell counts and clock
+frequencies are read from the reports of the build tools. Speeds and accuracies were measured
+on the board on \BoardDate{}, where every design gave the same answer as its software model on
+all \num{\NpuImages} test images. The tables of the interface are generated from the file that
+also generates the hardware's constants. Code is shown as excerpts that are pulled from the
+source files when the book is built, each with its file name and line numbers.
+
+Two kinds of boxes appear in the text. A \emph{design rule} states a result that the hardware
+depends on and names the module that implements it. A \emph{lesson from the build} reports
+something that went wrong while the designs were made, the measurement that showed it and the
+change that fixed it.
+
+\section*{Words}
+
+The same word is used for the same thing throughout.
+
+\begin{description}
+  \item[Clock] One period of the chip's 24~MHz clock. Durations inside the chip are counted in clocks.
+  \item[Logic cell] One 4-input lookup table (LUT4) with its flip-flop.
+  \item[Processing element (PE)] One multiplier with its accumulator.
+  \item[Engine] A controller that drives the processing elements, or other arithmetic, for one
+        kind of layer.
+  \item[Platform] The link, the memories, the sequencer and the registers. It is everything that is
+        not an engine.
+  \item[Board] The UPduino~3.0.
+  \item[PC] The host computer.
+\end{description}
+
+\section*{Tools}
+
+The designs are written in SystemVerilog and built with Lattice Radiant, with Synplify Pro for
+synthesis and the edition of Questa that Radiant includes for simulation. The software on the PC
+is written in Lua and runs on LuaJIT. Training uses Torch. \Cref{app:tools} lists the commands.

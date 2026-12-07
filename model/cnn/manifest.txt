@@ -1,0 +1,11 @@
+conv_channels = 8
+pooled = 1352
+s1 = 9
+s2 = 10
+w_conv = 0
+w_fc = 16
+p_conv = 0
+p_fc = 64
+acc_bits = 23
+float_test_acc = 0.9669
+int8_test_acc = 0.9667

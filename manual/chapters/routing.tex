@@ -1,0 +1,204 @@
+\chapter{Wires}\label{ch:routing}
+
+A design can fit the chip by its cell count and still fail to be built, because its connections
+cannot all be routed. After this chapter you can say what makes a netlist hard to route, read
+the outcome of an experiment that separated two possible causes in the table network, and name
+the changes of wiring that this project made in its other designs.
+
+\section{Routing is a resource}\label{sec:route-resource}
+
+The chip has a fixed supply of wire segments and of switches that join them. Every connection of
+a netlist occupies some of them. The router fails when the connections that have to cross some
+area of the chip need more wires than the area has. The place-and-route report then gives a
+number of unrouted connections, and no bitstream is written.
+
+The share of logic cells in use says little about this. The design \code{npu} uses
+\NpuLutPct\,\% of the cells and routes on every seed. The first form of the table network used
+\LutLutPct\,\% and routed on \LutxBaseRouted{} seeds of \LutxBaseRun.
+
+What matters is how many connections are long. A netlist whose cells mostly talk to a few
+partners can be placed so that partners are neighbours, and its wires are short. A netlist in
+which every cell talks to cells anywhere cannot be placed that way, whatever the placer does.
+Landman and Russo~\cite{landman1971} measured this property of netlists. For a part of a design
+with $g$ cells, the number of connections that leave the part grows as
+\begin{equation}\label{eq:rent}
+  c = k\, g^{\,p},
+\end{equation}
+with a constant $k$ and an exponent $p$ that depends on the kind of design. An array of
+processing elements that pass data to their neighbours has a small exponent. A netlist that is
+wired at random has an exponent near one, and every cut through it is crossed by a number of
+wires in proportion to the cells on either side.
+
+A neural network is a candidate for the second kind. In a fully connected layer every neuron
+reads every input. The first three designs of this book avoid the problem by computing a layer
+over time on a few multipliers. The table network computes every neuron in its own cell, and
+its wiring is the wiring of the network.
+
+\section{The wiring of the table network}\label{sec:route-lutnet}
+
+The network has three sets of connections (\cref{sec:lut-net}).
+
+\begin{itemize}
+  \item A neuron of the first layer reads four pixels of a patch of $5 \times 5$. These connections are
+        local in the image.
+  \item A neuron of the second layer reads four neurons of the first layer.
+  \item A class score is the count of the ones among the \LutGroup{} second-layer neurons of its
+        class, built as a tree of adders.
+\end{itemize}
+
+The second set was the first suspect. In the first form of the network a second-layer neuron
+read four first-layer neurons chosen from all \num{\LutLayerOne}, and more than 200 connections
+of that design could not be routed. The remedy was to sort the first-layer neurons by the
+position of their patches and to let each second-layer neuron choose its inputs from a window of
+\LutWindow{} places on either side of a centre. The accuracy did not suffer, and the design could
+be built, with ten placement passes and some luck (\cref{sec:seed-shopping}).
+
+\section{An experiment with two variables}\label{sec:route-experiment}
+
+To find out what still made the design hard to route, the network was built in variants that
+differ in two respects.
+
+\begin{description}
+  \item[The window] The reach of a second-layer neuron among the first-layer neurons. A smaller
+        window means shorter connections between the layers. It changes the network, which has
+        to be trained again.
+  \item[The order of the count's inputs] The adder tree of a class joins neighbouring neurons of
+        the class first. In the order ``as created'' the neurons of a class are numbered in the
+        order in which the training script created them, which has no relation to their
+        position. In the order ``by position'' they are numbered by the position of their
+        inputs in the image. The network computes the same function either way, because a sum
+        does not depend on the order of its terms.
+\end{description}
+
+Each variant was mapped once and then placed and routed with several seeds. \Cref{tab:lutnet}
+gives the result.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-lutnet}
+\caption{Variants of the table network. ``Routed'' is the number of seeds on which every
+connection was routed. Fmax in megahertz is over the routed seeds. Generated from the map and
+place-and-route reports of the variants.}
+\label{tab:lutnet}
+\end{table}
+
+The table answers the question.
+
+\begin{itemize}
+  \item With the window of \LutWindow{} and the order as created, \LutxBaseRouted{} of
+        \LutxBaseRun{} seeds route. With the same network and the order by position, all
+        \LutxBaseSRun{} route. Nothing was trained again, the accuracy is the same, and the cell
+        count is the same within the variation of synthesis.
+  \item With the smallest window and the order as created, \LutxWSixIRouted{} of \LutxWSixIRun{}
+        seeds route. Short connections between the layers do not help by themselves.
+  \item A smaller window costs accuracy: \LutxWOneSixAcc\,\% and \LutxWSixAcc\,\% against
+        \LutxBaseAcc\,\%.
+\end{itemize}
+
+\begin{designrule}
+The neurons of each class are numbered by the position of their inputs before the network is
+written as logic (the option \code{order=anchor} of \code{sw/lua/train_lutnet.lua}). The adder
+trees then join neighbours first. The published design is the variant in the second row of
+\cref{tab:lutnet}.
+\end{designrule}
+
+\paragraph{A model and a measurement.} The row \code{kd} of \cref{tab:lutnet} is a third order.
+The published order sorts the neurons of a class along one axis. The third order uses both axes
+of the image and divides the neurons of a class into compact groups that match the subtrees of
+the adder tree. In a simple model of wire length, the sum over all adders of the distance
+between the two groups of neurons that an adder joins, it is 13\,\% better than the published
+order. On the chip it routes on \LutxKdRouted{} of \LutxKdRun{} seeds, as the published order
+does, and its mean Fmax is \LutxKdMean~MHz against \LutxBaseSMean~MHz. The model predicted an
+improvement that the place-and-route tool did not deliver. Once the first-level adders join
+neighbours, the remaining differences between orders are smaller than what the placer's own
+choices decide. Lab~8 repeats this experiment.
+
+\section{Why the order of a sum matters}\label{sec:route-why}
+
+The first level of a class's adder tree adds neurons 0 and 1 of the class, neurons 2 and 3, and
+so on. Each of these adders is a small piece of logic with two inputs from two neurons. The
+placer puts it near its inputs. If the two neurons are in unrelated places, one of the two
+wires is long, and the adder's own output has to travel to the next level of the tree, whose
+other input comes from yet another place.
+
+The network has ten trees with \LutGroup{} inputs each, 25 first-level adders per tree. With the
+order as created, each of these 250 adders joins two neurons whose inputs lie in unrelated parts
+of the image, and whose cells the placer has put near those parts. With the order by position,
+neighbours in the count are neighbours in the image, and the tree grows from short wires at its
+leaves to longer ones near its root, where there are few.
+
+A model makes the size of the effect plausible. Place $n$ points at random on a line of length
+one. Two points chosen at random are a third of the line apart on average. Two points that are
+neighbours after sorting are $1/(n + 1)$ apart on average. For $n = \LutGroup$ the first-level
+wires of the sorted order are shorter by a factor of 17 (\cref{ex:line}).
+
+\begin{buildlesson}
+The hypothesis that the connections between the layers caused the congestion was reasonable,
+and the first remedy, the window, did reduce the number of unrouted connections. It was not the
+main cause. The experiment that found the main cause changed one thing at a time and included a
+variant that the hypothesis predicted would work, the small window with the old order. That
+variant failed, and the hypothesis with it. The remedy that worked costs no cell, no accuracy
+and no retraining.
+\end{buildlesson}
+
+\section{Wiring in the other designs}\label{sec:route-others}
+
+The designs with a program met the same limit in smaller ways.
+
+\paragraph{One requantizer.} An earlier form of the convolution engine had a requantizer of its
+own beside the one of the fully connected engine. That design used 92\,\% of the cells and left
+one connection unrouted. With one requantizer behind the processing elements for all engines,
+the design fell to 78\,\% and routed. The shared pipeline is also what the schedule of
+\cref{sec:spacetime} was designed for.
+
+\paragraph{Neighbours in place of broadcasts.} The convolution engine passes each pixel from one
+multiplier to the next (\cref{sec:spacetime}), and the table network shifts its input in through
+neighbours (\cref{sec:ln-input}). In both cases the alternative was a net from one source to many
+destinations across the chip.
+
+\paragraph{Room.} The published designs use between \BnnLutPct\,\% and \LutLutPct\,\% of the cells.
+The design that failed at 92\,\% is the reason for not planning to fill the chip. Free cells give
+the placer room to keep partners together, and free wires come with them.
+
+\section*{Exercises}
+
+\begin{exercise}\label{ex:line}
+Prove the two statements of the line model in \cref{sec:route-why}. For two independent points
+that are uniformly distributed on $[0, 1]$, show that the expected distance is $1/3$. For $n$
+such points, show that the expected distance between two that are neighbours after sorting is
+$1/(n + 1)$.
+\end{exercise}
+
+\begin{exercise}
+Count the adders of each level of a tree that counts the ones among \LutGroup{} inputs, and the
+number of wires that enter each level, for one class. State at which levels a long wire costs
+the router most, and at which levels it is cheapest.
+\end{exercise}
+
+\begin{exercise}
+A fully connected layer with 64 inputs and 64 outputs is built with one cell per product term,
+so that every output cell is connected to all 64 input cells. Divide the 128 cells into two
+halves of your choice and count the connections that cross between them. Compare with a chain
+of 128 cells in which each talks to its two neighbours, and relate both counts to the exponent
+of \cref{eq:rent}.
+\end{exercise}
+
+\begin{exercise}
+The experiment of \cref{tab:lutnet} has a row for the small window with the order as created.
+Explain what conclusion would have been possible without that row, and why it would have been
+wrong.
+\end{exercise}
+
+\begin{exercise}
+The exporter sorts the neurons of a class by the position of their inputs along one axis, the
+order of the first-layer neurons, which follows the image row by row. Two neurons that are
+neighbours in this order can be far apart in the image if one is at the end of a row and the
+other at the start of the next. Propose an order that avoids this, and describe the experiment
+that would show whether it helps.
+\end{exercise}
+
+\begin{exercise}
+A design uses 70\,\% of the cells and fails to route. List three things you would look at before
+changing the design, each with the report in which it is found (\cref{tab:reports}).
+\end{exercise}

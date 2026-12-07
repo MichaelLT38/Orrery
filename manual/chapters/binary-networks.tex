@@ -1,0 +1,202 @@
+\chapter{Binary networks}\label{ch:binary}
+
+A binary network restricts every weight and every activation to the two values $+1$ and $-1$.
+After this chapter you can turn a dot product of such values into an exclusive-or and a count of
+ones, handle a layer whose input count is not a multiple of the word width, fold batch
+normalisation into one integer threshold per neuron, and state what the output layer computes.
+The engine of \cref{ch:xnor} implements these results.
+
+\section{Values as bits}\label{sec:bnn-bits}
+
+A value $v \in \{-1, +1\}$ is stored as the bit $\beta(v) = (v + 1)/2$, so $+1$ is stored as 1 and
+$-1$ as 0. The product of two such values is $+1$ when they are equal and $-1$ when they differ.
+In bits, the product is the complement of the exclusive-or:
+\begin{equation}\label{eq:xnor-bit}
+  \beta(v\, w) = \overline{\beta(v) \oplus \beta(w)} = \operatorname{XNOR}\bigl(\beta(v), \beta(w)\bigr).
+\end{equation}
+
+Let $x$ and $w$ be vectors of $N$ such values and write $\popcount$ for the number of ones in a
+vector of bits. The vector $\operatorname{XNOR}(w, x)$ has a one at every position where the two
+agree. With $p = \popcount(\operatorname{XNOR}(w, x))$ there are $p$ products equal to $+1$ and
+$N - p$ products equal to $-1$, so
+\begin{equation}\label{eq:xnor}
+  a = \sum_{i=1}^{N} w_i x_i = p - (N - p) = 2p - N .
+\end{equation}
+The sum $a$ takes $N + 1$ values, from $-N$ to $N$ in steps of 2. The count $p$ takes the same
+number of values, from 0 to $N$, and is what the hardware computes. A multiplier is one XNOR
+gate, and an accumulator counts ones.
+
+The input of the network is binarized as well. A pixel $p$ becomes $+1$ if $p \ge 128$ and $-1$
+otherwise.
+
+\section{Words and padding}\label{sec:bnn-pad}
+
+The hardware reads weights and inputs in rows of 64 bits. A layer with $N$ inputs uses
+$R = \ceil{N / 64}$ rows per neuron, and the last row has $P = 64R - N$ positions that belong to no
+input. The first layer of the network of this book has $N = \BnnInputs$, so $R = \BnnRowsOne$ and
+$P = \BnnPadOne$.
+
+The unused positions hold a one in the input and a one in every weight row. Each of them is then
+an agreement and adds one to the count. The hardware counts over all $64R$ positions and obtains
+\begin{equation}\label{eq:pad}
+  p' = p + P, \qquad\text{so that}\qquad a = 2p' - (N + 2P).
+\end{equation}
+For the first layer $N + 2P = \BnnOffsetOne$. Every threshold in the rest of this chapter is a threshold
+for $p'$ and contains the offset $P$. The engine needs no knowledge of $N$.
+
+\begin{designrule}
+Positions past the last input hold a one in the inputs and in the weights. The PC sets them when
+it packs an image, the exporter sets them in the weight rows, and the engine sets them in the
+last row of a hidden layer that it writes (\code{obits} in \code{rtl/npu/xnor_unit.sv} starts as
+all ones). The engine then treats every row alike, and it has no mask and no count of valid bits.
+\end{designrule}
+
+\section{A hidden neuron with batch normalisation}\label{sec:bnn-bn}
+
+During training a hidden neuron computes
+\begin{equation}\label{eq:bn}
+  u = \gamma\, \frac{a - \mu}{\sigma} + \beta, \qquad h = \sign(u),
+\end{equation}
+where $\mu$ and $\sigma$ are the mean and the standard deviation of $a$ over the training data
+and $\gamma$ and $\beta$ are trained~\cite{ioffe2015}. The sign of zero is taken as $+1$. After
+training, the four numbers are constants of the neuron, and $\sigma > 0$.
+
+The neuron outputs $+1$ when $u \ge 0$. Let $\tau = \mu - \beta \sigma / \gamma$.
+
+\paragraph{Positive scale.} For $\gamma > 0$, dividing $u \ge 0$ by $\gamma / \sigma$ gives $a \ge \tau$.
+By \cref{eq:pad} this is $2p' \ge N + 2P + \tau$. The count $p'$ is an integer, so the condition is
+\begin{equation}\label{eq:threshold}
+  p' \ge T, \qquad T = \ceil{\frac{N + 2P + \tau}{2}} .
+\end{equation}
+
+\paragraph{Negative scale.} For $\gamma < 0$ the division reverses the inequality and the condition
+is $a \le \tau$. Replace the neuron's weights by their negatives. The sum becomes $a' = -a$, and
+$a \le \tau$ is $a' \ge -\tau$. This has the form of the first case with $-\tau$ in place of $\tau$:
+\begin{equation}\label{eq:threshold-neg}
+  p'' \ge T, \qquad T = \ceil{\frac{N + 2P - \tau}{2}},
+\end{equation}
+where $p''$ is the count with the inverted weights. Only the $N$ weights that belong to inputs are
+inverted. The padding positions keep their ones, so that \cref{eq:pad} still holds for $a'$.
+
+\paragraph{Zero scale.} For $\gamma = 0$ the output is the constant $\sign(\beta)$. The exporter
+stores $T = 0$ for a neuron that is always $+1$ and a threshold above $64R$ for one that never is.
+
+\begin{designrule}
+The exporter evaluates \cref{eq:threshold} or \cref{eq:threshold-neg} for every hidden neuron and
+stores one integer $T$. For a neuron with a negative scale it also inverts the neuron's weight
+bits. The hardware evaluates $p' \ge T$ for every neuron and contains no trace of the batch
+normalisation. The thresholds of this model lie between \BnnThrMin{} and \BnnThrMax{}, for counts
+that can range from 0 to \BnnBitsOne.
+\end{designrule}
+
+Batch normalisation therefore costs no hardware. Its effect on accuracy is large. The same
+network of \BnnInputs{}, \BnnHidden{} and \BnnOutputs{} neurons was first trained with a plain
+bias in place of \cref{eq:bn} and classified 89.33\,\% of the test images correctly. With batch
+normalisation the integer model reaches \BnnIntAcc\,\%. The hardware that runs the two models is
+the same bit for bit.
+
+\section{The output layer}\label{sec:bnn-out}
+
+The output layer has one neuron per class and no sign function. During training the score of
+class $c$ is $z_c = a_c / 16 + b_c$, where $a_c$ is the $\pm 1$ dot product of the class weights with
+the hidden bits and $b_c$ is a trained bias. The division by 16 keeps the scores in a range that
+suits the loss function. It does not change which score is the largest.
+
+The class with the largest $z_c$ is the class with the largest $16 z_c = a_c + 16 b_c$. With
+\cref{eq:pad} and the bias rounded to an integer the hardware computes
+\begin{equation}\label{eq:score}
+  s_c = 2 p'_c + B_c, \qquad B_c = \operatorname{round}(16\, b_c) - (N + 2P),
+\end{equation}
+and the answer is the index of the largest $s_c$. The lowest index wins a tie. For this network
+the output layer has $N = \BnnHidden$ and $P = 0$, and the constants $B_c$ lie between \BnnBiasMin{}
+and \BnnBiasMax{}.
+
+The rounding of $16 b_c$ is the only approximation in the integer model. Every other step is an
+identity. The floating-point model classifies \BnnFloatAcc\,\% of the test images correctly and
+the integer model \BnnIntAcc\,\%.
+
+A score is at most $2 \cdot 1024 + B_c$ in magnitude for the largest layer the engine accepts, so
+16 bits hold every score and every threshold. The engine carries them as signed 16-bit values
+(\cref{ch:xnor}).
+
+\section{Training}\label{sec:bnn-train}
+
+The sign function has a zero derivative wherever it has one, so gradient descent cannot be
+applied to a binary network as it stands. The method of Courbariaux et al.~\cite{courbariaux2016}
+keeps a real-valued weight $w$ behind every binary weight. The forward pass uses $\sign(w)$. The
+backward pass treats the sign function as the identity where its argument is small, which is the
+straight-through estimator of Bengio et al.~\cite{bengio2013}:
+\begin{equation}\label{eq:ste}
+  \frac{\partial L}{\partial w} \approx \frac{\partial L}{\partial \sign(w)} \cdot [\,\abs{w} \le 1\,],
+  \qquad
+  \frac{\partial L}{\partial u} \approx \frac{\partial L}{\partial \sign(u)} \cdot [\,\abs{u} \le 1\,].
+\end{equation}
+The real-valued weights are clamped to $[-1, 1]$ after every step, so that the estimator stays
+active for all of them. Only their signs are exported.
+
+The script \code{sw/lua/train_bnn.lua} implements this with the backward pass written out,
+including the derivative of \cref{eq:bn} with respect to the batch statistics. It then evaluates
+\cref{eq:threshold,eq:threshold-neg,eq:score} and writes the weight rows, the thresholds and the
+program for the engine.
+
+\section{What a binary network costs}\label{sec:bnn-cost}
+
+The binary network has \num{\BnnWeights} weights of one bit. Stored in rows of 64 bits with
+their padding, they occupy \num{\BnnWeightRows} rows, which is \num{\BnnWeightBytes} bytes. The 8-bit
+perceptron of \cref{ch:integer} has \num{\NpuWeights} weights of one byte. The binary network
+has four times as many weights and needs half the memory.
+
+A row of weight memory is 64 bits wide in every design of this book. It holds eight 8-bit weights
+or 64 binary weights, so one memory read supplies eight times as many products in the binary
+design. Each weight is still used once per image. The engine of \cref{ch:xnor} computes the 64
+products of a row and their count in logic cells and uses none of the chip's multipliers.
+
+The binary network gives up accuracy for this, \BnnIntAcc\,\% against the perceptron's
+\MlpIntAcc\,\%, with a hidden layer that is four times as wide.
+
+\section*{Exercises}
+
+\begin{exercise}
+Prove \cref{eq:xnor-bit} by writing out the four cases. Then show that $a$ and $N$ in \cref{eq:xnor}
+are both even or both odd, and say which values of $a$ can occur for $N = 3$.
+\end{exercise}
+
+\begin{exercise}
+Suppose the padding positions held a zero in the input and a one in the weights. Derive the
+relation that replaces \cref{eq:pad} and the threshold that replaces \cref{eq:threshold}. Explain
+why the convention of this book lets the engine use the bit rows that a hidden layer wrote as the
+input of the next layer without change.
+\end{exercise}
+
+\begin{exercise}
+Show that \cref{eq:threshold} is correct when $N + 2P + \tau$ is an even integer, an odd integer,
+and not an integer. For which of the three does replacing the ceiling by a floor change the
+neuron's output, and for which inputs?
+\end{exercise}
+
+\begin{exercise}
+A second way to handle a negative scale leaves the neuron's weights alone, stores the threshold
+of the opposite test, and inverts the weight that every neuron of the next layer applies to this
+neuron's output. Derive the threshold for this method, taking care of the case $a = \tau$. Then
+give one reason why the exporter of this book prefers to invert the neuron's own weights.
+\end{exercise}
+
+\begin{exercise}
+A third way adds one bit per neuron to the hardware that selects between the tests $p' \ge T$
+and $p' \le T$. Estimate its cost for the \BnnHidden{} hidden neurons in bits of memory and in
+logic, using the fact that a threshold already occupies a 32-bit parameter word of which 16 bits
+are used.
+\end{exercise}
+
+\begin{exercise}
+The constant $-(N + 2P)$ in \cref{eq:score} is the same for every class. Show that the answer does
+not change if it is left out. Then give the smallest signed width that holds every score of an
+output layer with $N = \BnnHidden$ inputs if the rounded biases lie in $[-64, 63]$.
+\end{exercise}
+
+\begin{exercise}
+A majority gate with three inputs outputs one when at least two inputs are one. Write it as a
+neuron of this chapter by giving its weights and its threshold. Then give the weights and the
+threshold of a three-input AND gate, and show that no single neuron of this chapter computes the
+exclusive-or of two inputs.
+\end{exercise}

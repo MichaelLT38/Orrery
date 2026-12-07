@@ -1,0 +1,234 @@
+\chapter{The chip and the board}\label{ch:chip}
+
+Every design in this book is shaped by what one small FPGA contains. After this chapter you can
+list the resources of the iCE40UP5K, describe its logic cell, decide whether a model fits its
+memories, and explain how four wires of the board serve three purposes in turn. The numbers of
+this chapter come from the manufacturer's data sheet~\cite{latticeds} and from the schematic of
+the board.
+
+\section{Resources}\label{sec:resources}
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l r l}
+\toprule
+Resource & Count & Size of one \\
+\midrule
+Logic cell                         & \num{5280} & a 4-input lookup table, a carry stage, a flip-flop \\
+Multiplier block (\code{MAC16})    & 8          & $16 \times 16$ multiplier with a 32-bit accumulator \\
+Block RAM (\code{PDP4K})           & 30         & \num{4096} bits, one write port and one read port \\
+Single-port RAM (\code{SP256K})    & 4          & \num{16384} words of 16 bits \\
+Oscillator (\code{HSOSC})          & 1          & 48~MHz, divided by 1, 2, 4 or 8 \\
+Pins in the 48-pin package         & 39         & \\
+\bottomrule
+\end{tabular}
+\caption{What the iCE40UP5K contains. The names in brackets are the primitives that a design
+instantiates. The chip also has a slow oscillator, a phase-locked loop and a driver for an RGB
+light, of which the designs use the last.}
+\label{tab:resources}
+\end{table}
+
+The block RAMs hold \num{122880} bits together, which is 15 kilobytes. The four single-port RAMs
+hold \num{131072} bytes. The memories of the chip are therefore nine tenths single-port RAM, and
+that is where the weights go.
+
+\section{The logic cell}\label{sec:cell}
+
+A logic cell has three parts.
+
+\begin{description}
+  \item[A lookup table with four inputs (LUT4)] It is a memory of 16 bits that the four inputs
+        address. It computes any Boolean function of four signals.
+  \item[A carry stage] It passes a carry from one cell to the next cell of its column. An adder
+        of $n$ bits occupies $n$ cells in a column, one per bit, and its carry travels along
+        dedicated wires that are faster than the general routing.
+  \item[A flip-flop] It can register the output of the lookup table. It has a clock enable and a
+        set or reset input.
+\end{description}
+
+The cells are arranged in blocks of eight. The flip-flops of one block share their clock, their
+enable and their reset.
+
+Three properties of this cell return throughout the book. The lookup table has four inputs, so
+any function of more than four signals takes more than one cell and more than one level of
+logic. An adder costs one cell per bit whatever it adds. And a flip-flop is reached only through
+the lookup table of its cell, so a register that follows no logic still occupies a cell, whose
+lookup table passes the signal through. \Cref{ch:flow} counts how many cells of each design are
+used in each of these ways.
+
+\section{The multiplier blocks}
+
+A \code{MAC16} block multiplies two 16-bit numbers and can add the 32-bit product to an
+accumulator inside the block. The accumulator can also be loaded with a value from two further
+16-bit inputs. The block can be divided into two independent $8 \times 8$ multipliers with two
+16-bit accumulators. \Cref{ch:pe} describes both configurations.
+
+The chip has eight of these blocks, and every INT8 design in this book uses all eight. A ninth
+multiplier would have to be built from logic cells.
+
+\section{The memories}\label{sec:chip-mem}
+
+\paragraph{Block RAM.} A block RAM stores \num{4096} bits and has one port for writing and one for
+reading. It can be configured as 256 words of 16 bits, 512 of 8, \num{1024} of 4 or \num{2048} of 2.
+A read returns its data one clock after the address. The contents can be set by the bitstream.
+\Cref{ch:memories} describes a restriction on reading and writing in the same clock that shaped
+several modules.
+
+\paragraph{Single-port RAM.} A single-port RAM stores \num{16384} words of 16 bits behind one address
+port. A read also takes one clock. Its contents are undefined after power-up and cannot be set
+by the bitstream, so a model has to be written into it after the chip has been configured.
+
+\paragraph{The weight memory.} The four single-port RAMs are used side by side as one memory of
+\num{16384} rows of 64 bits. One read delivers 64 bits, which are eight 8-bit weights or 64 one-bit
+weights. The chip has eight multipliers. The INT8 engines are built around this match of eight
+weights per clock and eight multipliers.
+
+\Cref{tab:rows} shows how much of the weight memory each model occupies. All three fit with
+room to spare. The binary model is stored from row \num{8192} on, so that it can share the memory
+with one of the others.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l r r}
+\toprule
+Model & Rows of 64 bits & Share of \num{16384} rows \\
+\midrule
+Perceptron, 8-bit weights      & \num{\MlpWeightRows} & \MlpRowsPct\,\% \\
+Convolutional network          & \num{\CnnWeightRows} & \CnnRowsPct\,\% \\
+Binary network                 & \num{\BnnWeightRows} & \BnnRowsPct\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Rows of the weight memory that each model occupies. A row holds the weights of eight
+outputs for one input in the 8-bit models, and 64 weights of one neuron in the binary model.
+Generated by \texttt{tools/model\_facts.lua}.}
+\label{tab:rows}
+\end{table}
+
+\section{The clock}\label{sec:chip-clock}
+
+The designs run from the chip's own oscillator, divided by two to a nominal 24~MHz. No part
+outside the chip is needed. The oscillator is not accurate. The data sheet allows a deviation of
+10\,\% for a chip between 0 and 85 degrees Celsius and of 20\,\% over the full temperature
+range~\cite{latticeds}. Two decisions follow.
+
+The designs must work with a clock that is 10\,\% fast, so their timing is checked against
+26.4~MHz and the margin to 28.8~MHz is reported as well (\cref{ch:timing}).
+
+The link to the PC cannot be an asynchronous serial port, which needs the two sides to agree on
+the bit rate within about 2\,\%. The link is a clocked one, in which the PC supplies the clock
+with the data (\cref{ch:link}).
+
+\section{The board}\label{sec:board}
+
+The UPduino~3.0 carries the FPGA, a flash memory chip of 4 megabytes, an FT232H USB interface
+chip and a light with a red, a green and a blue element. \Cref{fig:board-photo} shows the board
+and \cref{fig:board} shows how its parts are connected.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.72\textwidth]{../docs/img/upduino3_board.jpg}
+\caption{The UPduino~3.0 on a breadboard, with the USB socket on the right. The light at the
+left shows blue, the colour of a design that is idle. The second light shows that the board has
+power.}
+\label{fig:board-photo}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+  \node[block, minimum height=30mm, minimum width=18mm] (ft) {FT232H};
+  \node[block, left=12mm of ft] (pc) {PC};
+  \node[block, right=46mm of ft, minimum height=30mm, minimum width=24mm] (fpga) {iCE40UP5K};
+  \node[mem, right=12mm of fpga, minimum width=14mm] (led) {light};
+  \coordinate (mid) at ($(ft.east)!0.5!(fpga.west)$);
+  \node[mem, below=24mm of mid] (flash) {flash, 4~MB};
+  \draw[bus, {Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}] (pc) -- node[lbl, above] {USB} (ft);
+  % the four wires, with the pin of the FPGA at their right end and a tap down to the flash
+  \foreach \y/\name/\pin/\x in {10.5/SCK/15/-6, 3.5/MOSI/14/-2, -3.5/MISO/17/2, -10.5/CS/16/6} {
+    \draw[semithick] ([yshift=\y mm]ft.east) -- ([yshift=\y mm]fpga.west);
+    \node[lbl, anchor=south west] at ([yshift=\y mm, xshift=1mm]ft.east) {\name};
+    \node[lbl, anchor=south east] at ([yshift=\y mm, xshift=-1mm]fpga.west) {\pin};
+    \fill ($(mid) + (\x mm, \y mm)$) circle (0.55mm);
+    \draw[semithick] ($(mid) + (\x mm, \y mm)$) -- ($(flash.north) + (\x mm, 0)$);
+  }
+  \draw[wire] (fpga.east) -- node[lbl, above] {39--41} (led.west);
+\end{tikzpicture}
+\caption{The parts of the board that the designs use. The numbers are pins of the FPGA. The
+flash chip is connected to the same four wires as the FPGA.}
+\label{fig:board}
+\end{figure}
+
+Four wires connect the FT232H, the flash chip and the FPGA. They form an SPI bus with a clock
+(SCK), a data wire in each direction (MOSI and MISO) and the chip select of the flash (CS). The
+bus has three uses, one after the other.
+
+\begin{description}
+  \item[Writing the flash] The PC holds the FPGA in reset and drives the bus through the FT232H.
+        It writes a bitstream at address 0 of the flash, and a model at address
+        \texttt{0x100000} if the design loads one. It then releases the wires and the reset.
+  \item[Configuration and boot] The FPGA drives the bus. It reads its bitstream from the flash
+        and starts. The default design then reads the model from the flash with the same wires
+        (\cref{ch:sequencer}).
+  \item[The link] The PC drives the clock and MOSI again, and the FPGA answers on MISO. The chip
+        select of the flash must stay high during this time, or the flash would take the link's
+        bytes as commands. A resistor on the board holds it high, and the link does without a
+        chip select (\cref{ch:link}).
+\end{description}
+
+A bitstream for this chip is \num{104156} bytes, whatever the design. The tools of this book
+keep one bitstream in the flash, at address 0, and changing the design means writing the flash
+again.
+
+The three elements of the light are driven by a current source inside the FPGA. On the board
+used for this book, pin 39 lights the red element, pin 40 the green and pin 41 the blue. The
+schematic labels them differently.
+
+\section{Consequences}
+
+The designs of this book follow from four facts of this chapter.
+
+\begin{itemize}
+  \item There are eight multipliers, so an INT8 design has eight processing elements.
+  \item The weight memory delivers 64 bits per clock, so an engine consumes eight 8-bit weights
+        or 64 one-bit weights per clock, and no more.
+  \item There are \num{5280} logic cells. The engines for the three kinds of layers do not fit
+        together with the platform, so there is one bitstream per network.
+  \item The weight memory starts empty. A model arrives over the link, or from the flash when
+        the board is switched on.
+\end{itemize}
+
+\section*{Exercises}
+
+\begin{exercise}
+A fully connected layer with $n$ inputs and $m$ outputs is stored with the weights of eight
+outputs per row. Give the number of rows it occupies. What is the largest hidden layer that a
+two-layer perceptron with 784 inputs and ten outputs can have if its weights must fit in the
+weight memory?
+\end{exercise}
+
+\begin{exercise}
+Give the number of block RAMs needed for each of these memories, using the shapes of
+\cref{sec:chip-mem}: \num{2048} words of 8 bits, 512 words of 32 bits, 256 words of 32 bits,
+16 words of 64 bits. For the last one, compare the cost with the same memory built from
+flip-flops, and say when the flip-flops are the better choice.
+\end{exercise}
+
+\begin{exercise}
+An asynchronous serial port samples each of ten bits at the centre of the bit, starting from the
+edge of the start bit. Compute the largest relative error of the receiver's clock for which the
+tenth bit is still sampled inside its bit period. Compare the result with the tolerance of the
+oscillator in \cref{sec:chip-clock}.
+\end{exercise}
+
+\begin{exercise}
+The weight memory is read at one row per clock of 24~MHz. Compute the time to read all of it, and
+its data rate in megabytes per second. \Cref{ch:link} gives the rate at which the PC can write
+it. Compute the ratio of the two rates and say what it implies for a design that would fetch its
+weights from the PC as it needs them.
+\end{exercise}
+
+\begin{exercise}
+A register of 32 bits holds a value that is set once and then only read. Using
+\cref{sec:cell}, state how many logic cells it occupies. Then state how many it occupies if each
+bit is the output of a 2-to-1 multiplexer, and explain the difference.
+\end{exercise}

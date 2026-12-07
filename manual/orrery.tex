@@ -1,0 +1,142 @@
+% The Orrery manual. Build with:  luajit manual/build.lua
+\documentclass[11pt, a4paper, oneside]{book}
+\input{preamble}
+
+\title{Orrery\\[2mm]\large Four neural-network accelerators on one small FPGA}
+\author{}
+\date{Contract version \ContractVersion}
+
+% A chapter that has not been written yet is left out.
+\newcommand{\chapterfile}[1]{\IfFileExists{chapters/#1.tex}{\include{chapters/#1}}{}}
+
+\begin{document}
+\frontmatter
+\maketitle
+\tableofcontents
+\chapterfile{preface}
+
+\mainmatter
+
+\orrerypart{Foundations}{This part contains the mathematics the four designs rest on. It shows
+how a trained network becomes integer arithmetic, how a convolution is a set of small dot
+products, how a binary network reduces to counting bits, and how a network can be trained as a
+set of truth tables. Each result is used by a named piece of hardware in a later part.}
+\chapterfile{integer-arithmetic}
+\chapterfile{convolution}
+\chapterfile{binary-networks}
+\chapterfile{lut-networks}
+
+\orrerypart{Anatomy of an accelerator}{This part describes the chip, the order in which a layer's
+products can be computed, and the division of every design into a platform and its engines. It
+ends with the interface between the PC and the chip.}
+\chapterfile{chip}
+\chapterfile{dataflows}
+\chapterfile{anatomy}
+
+\orrerypart{SystemVerilog in this design}{This part collects the coding patterns that the later
+chapters rely on, each shown with an excerpt from the sources.}
+\chapterfile{patterns}
+
+\orrerypart{The platform}{The platform is everything that is not an engine. It consists of the link to the
+PC, the memories, the sequencer that runs a stored program, the boot loader and the registers.
+Every design contains it.}
+\chapterfile{link}
+\chapterfile{memories}
+\chapterfile{sequencer}
+
+\orrerypart{The engines}{An engine is a controller for one kind of layer. This part describes the
+processing elements and the requantizer that the INT8 engines share, then the three engines, then
+the network that is built as logic and has no engine.}
+\chapterfile{processing-elements}
+\chapterfile{matvec}
+\chapterfile{conv-engine}
+\chapterfile{xnor-engine}
+\chapterfile{lutnet-hardware}
+
+\orrerypart{Physical design}{A design exists when it fits the chip, routes, and meets its clock.
+This part follows the four designs from source text to bitstream and treats area, timing, the
+variation between placements, congestion and power with the measurements of this project.}
+\chapterfile{flow}
+\chapterfile{timing}
+\chapterfile{seeds}
+\chapterfile{routing}
+\chapterfile{power}
+
+\orrerypart{Verification}{This part describes how the designs are shown to compute what the
+software model computes, in simulation of the sources, in simulation of the routed netlist with
+its delays, and on the board.}
+\chapterfile{simulation}
+\chapterfile{post-route}
+\chapterfile{board}
+
+\orrerypart{Laboratory}{Each lab extends the design. The handout states the task, the files that
+are provided and the criterion by which the result is judged.}
+\chapterfile{labs}
+
+\appendix
+\renewcommand{\currentpart}{}
+\chapterfile{reference}
+\chapterfile{tools}
+
+\backmatter
+\begin{thebibliography}{99}
+\bibitem{andronic2024} M.~Andronic and G.~A.~Constantinides.
+  NeuraLUT: Hiding neural network density in Boolean synthesizable functions.
+  \emph{International Conference on Field-Programmable Logic and Applications (FPL)}, 2024.
+\bibitem{bengio2013} Y.~Bengio, N.~L\'eonard and A.~Courville.
+  Estimating or propagating gradients through stochastic neurons for conditional computation.
+  arXiv:1308.3432, 2013.
+\bibitem{colbert2023} I.~Colbert, A.~Pappalardo and J.~Petri-Koenig.
+  A2Q: Accumulator-aware quantization with guaranteed overflow avoidance.
+  \emph{ICCV}, 2023.
+\bibitem{courbariaux2016} M.~Courbariaux, I.~Hubara, D.~Soudry, R.~El-Yaniv and Y.~Bengio.
+  Binarized neural networks: Training deep neural networks with weights and activations
+  constrained to $+1$ or $-1$. arXiv:1602.02830, 2016.
+\bibitem{ginosar2011} R.~Ginosar.
+  Metastability and synchronizers: A tutorial.
+  \emph{IEEE Design \& Test of Computers}, 28(5), 2011.
+\bibitem{ioffe2015} S.~Ioffe and C.~Szegedy.
+  Batch normalization: Accelerating deep network training by reducing internal covariate shift.
+  \emph{ICML}, 2015.
+\bibitem{jacob2018} B.~Jacob, S.~Kligys, B.~Chen, M.~Zhu, M.~Tang, A.~Howard, H.~Adam and D.~Kalenichenko.
+  Quantization and training of neural networks for efficient integer-arithmetic-only inference.
+  \emph{CVPR}, 2018.
+\bibitem{jouppi2017} N.~P.~Jouppi and others.
+  In-datacenter performance analysis of a tensor processing unit.
+  \emph{International Symposium on Computer Architecture (ISCA)}, 2017.
+\bibitem{koopman2004} P.~Koopman and T.~Chakravarty.
+  Cyclic redundancy code (CRC) polynomial selection for embedded networks.
+  \emph{International Conference on Dependable Systems and Networks (DSN)}, 2004.
+\bibitem{kung1982} H.~T.~Kung.
+  Why systolic architectures?
+  \emph{IEEE Computer}, 15(1), 1982.
+\bibitem{landman1971} B.~S.~Landman and R.~L.~Russo.
+  On a pin versus block relationship for partitions of logic graphs.
+  \emph{IEEE Transactions on Computers}, C-20(12), 1971.
+\bibitem{latticeds} Lattice Semiconductor.
+  \emph{iCE40 UltraPlus Family Data Sheet}, FPGA-DS-02008.
+\bibitem{lecun1998} Y.~LeCun, L.~Bottou, Y.~Bengio and P.~Haffner.
+  Gradient-based learning applied to document recognition.
+  \emph{Proceedings of the IEEE}, 86(11), 1998.
+\bibitem{odonnell2014} R.~O'Donnell.
+  \emph{Analysis of Boolean Functions}. Cambridge University Press, 2014.
+\bibitem{petersen2022} F.~Petersen, C.~Borgelt, H.~Kuehne and O.~Deussen.
+  Deep differentiable logic gate networks.
+  \emph{NeurIPS}, 2022.
+\bibitem{rastegari2016} M.~Rastegari, V.~Ordonez, J.~Redmon and A.~Farhadi.
+  XNOR-Net: ImageNet classification using binary convolutional neural networks.
+  \emph{ECCV}, 2016.
+\bibitem{sze2017} V.~Sze, Y.-H.~Chen, T.-J.~Yang and J.~S.~Emer.
+  Efficient processing of deep neural networks: A tutorial and survey.
+  \emph{Proceedings of the IEEE}, 105(12), 2017.
+\bibitem{umuroglu2017} Y.~Umuroglu, N.~J.~Fraser, G.~Gambardella, M.~Blott, P.~Leong, M.~Jahre and K.~Vissers.
+  FINN: A framework for fast, scalable binarized neural network inference.
+  \emph{ACM/SIGDA International Symposium on Field-Programmable Gate Arrays (FPGA)}, 2017.
+\bibitem{umuroglu2020} Y.~Umuroglu, Y.~Akhauri, N.~J.~Fraser and M.~Blott.
+  LogicNets: Co-designed neural networks and circuits for extreme-throughput applications.
+  \emph{International Conference on Field-Programmable Logic and Applications (FPL)}, 2020.
+\bibitem{welch1947} B.~L.~Welch.
+  The generalization of `Student's' problem when several different population variances are involved.
+  \emph{Biometrika}, 34, 1947.
+\end{thebibliography}
+\end{document}

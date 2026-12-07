@@ -1,0 +1,159 @@
+% The Orrery quick start. Built with the manual:  luajit manual/build.lua
+\documentclass[11pt, a4paper]{article}
+\input{preamble}
+\renewcommand{\sectionmark}[1]{\markboth{#1}{}}
+\fancyhead[L]{\small\color{orrerygrey}Orrery quick start}
+
+\title{Orrery quick start}
+\author{}
+\date{Contract version \ContractVersion}
+
+\begin{document}
+\maketitle
+\thispagestyle{plain}
+
+Orrery is four small neural-network accelerators for one FPGA board, the UPduino~3.0. Each of them
+recognises handwritten digits. This sheet gets a board running in a few minutes. The manual
+explains how the designs work and how they were built.
+
+\section{What is needed}
+
+\begin{itemize}
+  \item A UPduino~3.0 board. Nothing needs to be soldered or connected to it.
+  \item A USB cable with data wires. A cable that only charges will not work.
+  \item A PC with Windows 10 or 11.
+  \item The player, \code{Orrery-player-\ContractVersion.zip}. It contains the program, the four
+        designs, the trained models and \num{1000} test images. Nothing is installed.
+\end{itemize}
+
+\section{First start}
+
+\begin{enumerate}
+  \item Unzip the player into any folder.
+  \item Plug in the board. The first time, Windows installs the driver for the board's USB chip by
+        itself. This can take a minute.
+  \item Start \code{Orrery.exe}.
+  \item If the board has never been used with Orrery, choose \emph{Set up a new board}. The program
+        writes the default design and its model into the flash chip of the board. This takes a
+        few seconds. The light on the board then turns green, which means that the board has
+        loaded the model and classified the test images that are stored with it correctly.
+  \item Draw a digit in the black square with the mouse. The chip classifies the drawing while
+        you draw, and the window shows the ten scores it computed.
+\end{enumerate}
+
+The board keeps the design and the model when it is unplugged. The next time it is enough to plug
+it in and start the program.
+
+\section{The window}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.92\textwidth]{../docs/img/app_draw.png}
+\caption{The window after a seven has been drawn. The design on the board is the INT8
+network.}
+\label{fig:window}
+\end{figure}
+
+The column on the left shows which design is on the board (\cref{fig:window}). Its four buttons
+write another design to the board, which takes about two seconds.
+
+\begin{center}
+\begin{tabular}{l l}
+\toprule
+Button & Design \\
+\midrule
+INT8 MLP & a network of two layers with 8-bit weights, on eight multipliers \\
+Binarized MLP & a network whose weights and activations are single bits \\
+CNN & a convolution with eight channels, pooling and one dense layer \\
+LUT network & a network whose trained truth tables are the logic cells of the chip \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The four tabs show the same board from four sides.
+
+\begin{description}
+  \item[Draw] The drawing, the image the chip receives after it has been centred and scaled as
+        the training images were, the answer, the scores of the ten digits and the hidden layer
+        of the network. The left mouse button draws and the right one erases. A test image can be
+        shown in place of a drawing, and erased in part.
+  \item[Inside] A block diagram of the design with the chip's counters, read four times a
+        second. It shows the clocks spent in the last program and how many of them the
+        multipliers were in use.
+  \item[Model] What the network has learned, as pictures of its weights. For the table network
+        these are its truth tables and the four pixels that each neuron of its first layer reads.
+        Pointing at a neuron shows it enlarged. \emph{Check every layer on 100 images} runs the
+        network one layer at a time and compares every value that the chip computes with the
+        software model.
+  \item[Measure] Runs the test images and reports how many answers are correct, how many are
+        identical to the software model, the clocks per image and the images per second.
+\end{description}
+
+The window starts in the light or the dark theme, as Windows does for its apps. The button at
+the top right switches between them.
+
+\section{The light on the board}
+
+\begin{center}
+\begin{tabular}{l p{0.66\textwidth}}
+\toprule
+Colour & Meaning \\
+\midrule
+yellow, after power-up & the default design is loading its model from the flash chip \\
+green, after power-up & the model is loaded and the stored test images are classified correctly \\
+red, after power-up & the model is loaded and a stored test image is classified wrongly \\
+blue, after power-up & the flash chip holds no model that this design can run \\
+blue & idle, after the PC has spoken to the board \\
+red, for 0.4 s & the chip is computing \\
+green, for 0.3 s & a result is ready \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A single answer takes less than half a millisecond, so the light holds each colour long enough
+to be seen.
+
+\section{With a Fomu}
+
+The four designs also run on a Fomu PVT, a board with the same chip inside a case that fits into
+a USB socket. Plug it in, and it starts its own boot loader, Foboot. Start the program and choose a
+design. It is loaded through Foboot in a few seconds, and its model follows over USB. The design
+stays until the Fomu is unplugged, and the light means the same as on the UPduino. The Fomu's
+table network is a smaller one, because the UPduino's does not fit beside the Fomu's USB circuit.
+
+Foboot needs the WinUSB driver, which the Fomu documentation installs once with Zadig. If both
+boards are plugged in, the program uses the UPduino, and a button at the top of the board panel
+switches to the Fomu.
+
+\section{If no board answers}
+
+\begin{itemize}
+  \item Unplug the board, plug it in again and wait until Windows has finished installing the driver.
+  \item Try another cable. Many short cables have no data wires.
+  \item Close other programs that use the board, such as Lattice Radiant's programmer. Only one
+        program can hold the cable.
+  \item If the window reports a board with an unknown design, choose \emph{Set up a new board}.
+\end{itemize}
+
+\section{From the repository}
+
+The repository holds the sources of everything in the player. With LuaJIT~2.1 on the path, the
+board is driven from the command line. L\"OVE~11.5 runs the window from its sources.
+
+\begin{lstlisting}[style=plain]
+love app                                the window
+luajit host/cli.lua id                  which design is on the board
+luajit host/cli.lua status              the chip's registers
+luajit host/cli.lua program npu_cnn     write a design to the board
+luajit host/cli.lua run --images 1000   classify test images
+luajit host/cli.lua board-test          all four designs against the model
+\end{lstlisting}
+
+With a Fomu and a UPduino both plugged in, \texttt{--board fomu} chooses the Fomu.
+
+The test images come from the MNIST data set, which \texttt{luajit tools/get\_mnist.lua} downloads
+into \code{datasets/mnist}. Building the designs again needs Lattice Radiant, and training the
+models again needs the Torch build that the repository pins. The appendix of the manual on tools
+lists the commands for both.
+
+\end{document}

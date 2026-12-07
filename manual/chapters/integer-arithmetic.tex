@@ -1,0 +1,265 @@
+\chapter{Integer arithmetic for inference}\label{ch:integer}
+
+The FPGA has eight integer multipliers and no floating-point hardware, so every design in this
+book computes with small integers. After this chapter you can turn a trained layer into integer
+operations, choose its rescaling shift, and prove how wide its accumulators must be. The
+requantizer and the accumulators of the processing elements implement the results of
+\cref{sec:rescale,sec:rounding,sec:width}.
+
+\section{Numbers with a scale}\label{sec:scale}
+
+A real number $r$ is represented by an integer $q$ and a positive real scale $S$ that is shared by
+all the values of one tensor:
+\begin{equation}\label{eq:scale}
+  r \approx S\,q, \qquad q = \sat\!\left(\operatorname{round}\!\left(\frac{r}{S}\right)\right),
+  \qquad \sat(v) = \min(\max(v, -128), 127).
+\end{equation}
+For a value inside the representable range the error is bounded by half a step,
+$\abs{r - S q} \le S/2$.
+
+The representation is symmetric, which means that the real value zero is the integer zero. Two
+things depend on that. First, the output of a ReLU is often zero, and those zeros are represented without error.
+Second, a representation with an offset $Z$ (so that $r \approx S(q - Z)$) would add the term
+$-Z \sum_i w_i$ to every dot product, which costs an extra accumulation per output.
+
+The scales of the multilayer perceptron are fixed as follows.
+\begin{itemize}
+  \item A pixel $p \in \{0, \dots, 255\}$ becomes $x = \floor{p/2}$, with scale $S_x = 2/255$.
+        The input therefore lies in $\{0, \dots, 127\}$.
+  \item A weight matrix $W$ becomes $W_q = \operatorname{round}(W / S_w)$ with
+        $S_w = \max\abs{W} / 127$, so every weight lies in $\{-127, \dots, 127\}$.
+        For the first layer $S_w = \num{\MlpScaleW}$.
+\end{itemize}
+
+\section{A layer in integers}\label{sec:layer}
+
+A fully connected layer computes $y_j = \sum_i W_{ji} x_i + b_j$. Replacing the weights and inputs
+by their integer representations gives
+\begin{equation}\label{eq:layer}
+  y_j \approx S_w S_x \Bigl(\,\underbrace{\sum_i W_{q,ji}\, x_{q,i}}_{\acc_j} + \frac{b_j}{S_w S_x}\Bigr).
+\end{equation}
+The sum $\acc_j$ is a sum of products of integers. It is computed without any error, provided the
+register that holds it is wide enough (\cref{sec:width}). Its scale is the product $S_a = S_w S_x$.
+The bias is converted once, when the model is exported, to an integer at that same scale:
+\begin{equation}\label{eq:bias}
+  b_{q,j} = \operatorname{round}\!\left(\frac{b_j}{S_a}\right).
+\end{equation}
+Then $y_j \approx S_a\,(\acc_j + b_{q,j})$. All the approximation in a layer is in the conversion of
+its weights, inputs and bias. The arithmetic itself is exact.
+
+The network of this book has $\num{\MlpInputs} \times \num{\MlpHidden} + \num{\MlpHidden} \times
+\num{\MlpOutputs} = \num{\MlpMacs}$ products per image.
+
+\section{Rescaling to eight bits}\label{sec:rescale}
+
+The next layer expects 8-bit inputs with some scale $S_y$. The integer it needs is
+\begin{equation}\label{eq:rescale}
+  y_{q,j} = \sat\!\left(\operatorname{round}\bigl(M\,(\acc_j + b_{q,j})\bigr)\right),
+  \qquad M = \frac{S_a}{S_y}.
+\end{equation}
+For an arbitrary $S_y$ the factor $M$ is an arbitrary real number, and \cref{eq:rescale} needs a
+multiplication of a wide integer by a constant. Jacob et al.~\cite{jacob2018} implement it with a
+32-bit fixed-point multiplier. On this chip all eight multipliers are occupied by the dot product.
+
+The designs in this book restrict the output scale to $S_y = 2^s S_a$ for an integer $s \ge 0$.
+Then $M = 2^{-s}$ and the multiplication becomes a right shift by $s$ bits.
+
+\paragraph{The cost of the restriction.} Let $A$ be the largest value of $\abs{\acc_j + b_{q,j}}$
+over a calibration set. An unrestricted scale would be $S_y^{*} = S_a A / 127$, which maps $A$ to
+127 and uses the whole 8-bit range. With a power of two the exporter takes the smallest shift that
+still maps $A$ inside the range,
+\begin{equation}\label{eq:shift}
+  s = \ceil{\log_2 \frac{A}{127}}, \qquad\text{so that}\qquad \frac{A}{127} \le 2^s < \frac{2A}{127}.
+\end{equation}
+Dividing by $A/127$ gives $1 \le S_y / S_y^{*} < 2$. The output step is at most twice the ideal
+step. Quantization noise power is proportional to the square of the step, so the signal-to-noise
+ratio of the layer output falls by at most $20 \log_{10} 2 = 6.02$~dB, which is one bit of
+resolution.
+
+For the perceptron the exporter finds $s = \MlpShiftOne$ for the hidden layer and $s = \MlpShiftTwo$
+for the output layer. The floating-point model classifies \MlpFloatAcc\,\% of the test images
+correctly and the integer model \MlpIntAcc\,\%. The two models give the same answer on
+\MlpAgree\,\% of the images.
+
+\section{Rounding}\label{sec:rounding}
+
+Write $t = \acc + b_q$. A right shift alone computes $\floor{t / 2^s}$, which always rounds down.
+Adding half a step first rounds to the nearest integer:
+\begin{equation}\label{eq:round}
+  y = \floor{\frac{t + 2^{s-1}}{2^s}} \qquad (s \ge 1).
+\end{equation}
+The shift is an arithmetic shift, so \cref{eq:round} holds for negative $t$ as well. A value that
+lies half-way between two integers is rounded up.
+
+\begin{proposition}\label{prop:round}
+Let $s \ge 1$ and let the low $s$ bits of $t$ be uniformly distributed. Then the error
+$e = y - t/2^s$ of \cref{eq:round} has mean $2^{-(s+1)}$ and variance $\tfrac{1}{12}\,(1 - 2^{-2s})$.
+\end{proposition}
+\begin{proof}
+Let $\rho = t \bmod 2^s$, so $t/2^s = \floor{t/2^s} + \rho/2^s$. If $\rho < 2^{s-1}$ the result is
+$\floor{t/2^s}$ and $e = -\rho/2^s$. Otherwise the result is $\floor{t/2^s} + 1$ and
+$e = 1 - \rho/2^s$. Averaging over the $2^s$ equally likely values of $\rho$,
+\[
+  \operatorname{E}[e] = \frac{1}{2^s}\Bigl(2^{s-1} - \sum_{\rho=0}^{2^s-1} \frac{\rho}{2^s}\Bigr)
+                      = \frac{1}{2^s}\Bigl(2^{s-1} - \frac{2^s - 1}{2}\Bigr) = 2^{-(s+1)}.
+\]
+The error takes the $2^s$ equally spaced values $k/2^s$ for $k = -2^{s-1}+1, \dots, 2^{s-1}$.
+A uniform distribution on $n$ consecutive integers has variance $(n^2 - 1)/12$, which gives
+$(2^{2s} - 1)/(12 \cdot 2^{2s})$ after scaling by $2^{-s}$.
+\end{proof}
+
+For $s = \MlpShiftOne$ the mean error is $2^{-12}$ of an output step. The half-up rule is biased,
+but the bias is far below the resolution of the output.
+
+\begin{designrule}
+The constant $2^{s-1}$ and the bias are both known when the model is exported. The exporter stores
+their sum, the \emph{accumulator start value}
+\[
+  a_{0,j} = b_{q,j} + 2^{s-1},
+\]
+and each accumulator starts at $a_{0,j}$ where it would otherwise start at zero. After the last
+product the accumulator holds $t + 2^{s-1}$, and the requantizer has only the shift and the
+saturation left to do. No adder follows the accumulator.
+\end{designrule}
+
+\section{Saturation and ReLU}\label{sec:saturation}
+
+The shifted value is clamped to $[-128, 127]$ and then, in a hidden layer, passed through
+$\max(\cdot, 0)$. The two operations can be applied in either order
+(\cref{ex:commute}), and the hardware applies them in one stage.
+
+The shift $s$ of \cref{eq:shift} is chosen so that no value of the calibration set saturates.
+A value outside the calibrated range can still occur at run time, and it is then clamped. A
+smaller shift would give a finer output step and more clamped values. A larger shift would give
+no clamped values and a coarser step.
+
+\section{The width of the accumulator}\label{sec:width}
+
+The sum $\acc_j$ is exact only if the register that accumulates it never loses a bit. This section
+derives how wide the register must be.
+
+\begin{proposition}\label{prop:width}
+Let an accumulator start at $a_0$ and add the products $w_i x_i$ for $i = 1, \dots, N$ in any order,
+with $\abs{x_i} \le X$. Then every partial sum $p_k$ satisfies
+\begin{equation}\label{eq:bound}
+  \abs{p_k} \le B, \qquad B = \abs{a_0} + X \sum_{i=1}^{N} \abs{w_i}.
+\end{equation}
+A two's-complement register of $n = 1 + \ceil{\log_2 (B + 1)}$ bits holds every partial sum.
+\end{proposition}
+\begin{proof}
+By the triangle inequality $\abs{p_k} \le \abs{a_0} + \sum_{i \le k} \abs{w_i}\abs{x_i} \le B$.
+A register of $n$ bits represents the integers from $-2^{n-1}$ to $2^{n-1} - 1$, and
+$B \le 2^{n-1} - 1$ is equivalent to $n \ge 1 + \log_2(B + 1)$.
+\end{proof}
+
+The bound can be evaluated at three levels of knowledge. \Cref{tab:width} gives the result for both
+layers of the perceptron.
+\begin{itemize}
+  \item \emph{From the shape of the layer alone.} With $N$ inputs, $\abs{w_i} \le 127$ and
+        $X = 127$, the sum is at most $N \cdot 127 \cdot 127$.
+  \item \emph{From the exported weights.} The exporter evaluates \cref{eq:bound} for every output
+        with the true $\sum_i \abs{w_i}$ and the true start value. The largest $\sum_i \abs{w_i}$
+        in the first layer is \num{\AccOneSumAbsW}, far below the $784 \cdot 127 =
+        \num{99568}$ that the shape allows.
+  \item \emph{From data.} The largest magnitude that occurs on the \num{\AccTestImages} test
+        images. This figure is a measurement and guarantees nothing about other inputs.
+\end{itemize}
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l r r r r}
+\toprule
+ & \multicolumn{2}{c}{Layer 1 (\AccOneInputs{} inputs)} & \multicolumn{2}{c}{Layer 2 (\AccTwoInputs{} inputs)} \\
+ & magnitude & bits & magnitude & bits \\
+\midrule
+From the shape of the layer    & \num{\AccOneBlind}    & \AccOneBlindBits    & \num{\AccTwoBlind}    & \AccTwoBlindBits \\
+From the exported weights      & \num{\AccOneProven}   & \AccOneProvenBits   & \num{\AccTwoProven}   & \AccTwoProvenBits \\
+Largest on the test set        & \num{\AccOneObserved} & \AccOneObservedBits & \num{\AccTwoObserved} & \AccTwoObservedBits \\
+\bottomrule
+\end{tabular}
+\caption{Accumulator magnitude and the width in bits of a two's-complement register that holds it,
+for the two layers of the perceptron. Generated by \texttt{tools/acc\_bound.lua}.}
+\label{tab:width}
+\end{table}
+
+\begin{designrule}
+The exporter evaluates \cref{eq:bound} for every output of every layer and records the width the
+model needs in the model's manifest and in the flash image header. It refuses to export a model
+that needs more than 32 bits. The chip reports its accumulator width in the \texttt{CAPS}
+register, and the host refuses to load a model that needs more bits than the chip has. For the
+perceptron the requirement is \AccOneProvenBits{} bits.
+\end{designrule}
+
+\paragraph{What happens when the register is too narrow.} A two's-complement adder that overflows
+keeps the low $n$ bits of the true result. An $n$-bit accumulator therefore always holds the true
+partial sum modulo $2^n$. If the final sum lies in the representable range, the final content is
+correct even when earlier partial sums left the range (\cref{ex:wrap}). If the final sum lies
+outside the range, the content is wrong by a multiple of $2^n$.
+
+The multiplier block of the FPGA can be split into two $8 \times 8$ multipliers, and each half then
+has an accumulator of 16 bits. The INT8 design has a switch that makes the requantizer use the
+accumulator modulo $2^{16}$, which is what those 16-bit accumulators would hold. With the switch
+on, \AccOneOutsideSixteen\,\% of the first-layer sums on the test set lie outside the 16-bit range,
+and the accuracy falls from \MlpIntAcc\,\% to \MlpAccSixteenAcc\,\%. The second layer has
+\AccTwoInputs{} inputs and its sums stay inside the range on every test image
+(\AccTwoOutsideSixteen\,\% outside). \Cref{tab:width} shows that this is a property of the data.
+The proven bound for that layer needs \AccTwoProvenBits{} bits.
+
+\Cref{eq:bound} also shows how to make a narrow accumulator safe. The width depends on the weights
+only through $\sum_i \abs{w_i}$. A training procedure that keeps that sum below a chosen limit
+guarantees a chosen width. Colbert et al.~\cite{colbert2023} train networks under this constraint.
+
+\section{Summary}
+
+For one output of an INT8 layer the hardware computes
+\begin{align*}
+  \acc &= a_0 + \sum_i w_i x_i, & a_0 &= b_q + 2^{s-1}, \\
+  y &= \max\bigl(\sat(\floor{\acc / 2^s}),\, 0\bigr) \text{ in a hidden layer,} & y &= \sat(\floor{\acc / 2^s}) \text{ in the output layer.}
+\end{align*}
+The exporter chooses $S_w$, converts the bias with \cref{eq:bias}, chooses $s$ with
+\cref{eq:shift}, and proves the accumulator width with \cref{eq:bound}.
+
+\section*{Exercises}
+
+\begin{exercise}\label{ex:commute}
+Show that $\max(\sat(v), 0) = \sat(\max(v, 0))$ for every integer $v$. State the property of the two
+functions that the argument uses, and give a pair of functions with that property that do not
+commute.
+\end{exercise}
+
+\begin{exercise}
+Round-half-to-even replaces the tie rule of \cref{eq:round}: a value half-way between two integers
+is rounded to the even one. Show that its error has mean zero under the assumption of
+\cref{prop:round}. Describe the extra logic it needs after the shifter, and estimate from
+\cref{prop:round} whether that logic is worth its cost for $s = \MlpShiftTwo$.
+\end{exercise}
+
+\begin{exercise}
+The inputs of both layers are non-negative, $0 \le x_i \le X$. Show that the final sum then lies in
+the interval
+\[
+  a_0 + X \sum_{w_i < 0} w_i \;\le\; \acc \;\le\; a_0 + X \sum_{w_i > 0} w_i .
+\]
+Starting from \texttt{tools/acc\_bound.lua}, compute the width this interval gives for both layers.
+Explain why this result guarantees a correct final sum and still allows partial sums to leave the
+register's range.
+\end{exercise}
+
+\begin{exercise}\label{ex:wrap}
+Prove the statement about narrow registers: if the true final sum of \cref{prop:width} lies in
+$[-2^{n-1}, 2^{n-1} - 1]$, an $n$-bit two's-complement accumulator ends with the correct value,
+whatever happened to the partial sums. Then explain why a \emph{saturating} accumulator does not
+have this property.
+\end{exercise}
+
+\begin{exercise}
+A layer has $N$ inputs that are unsigned 4-bit values, and its weights lie between $-127$ and $127$. Give the
+width its accumulators need as a function of $N$, knowing only the shape. What is the largest $N$
+for which a 16-bit accumulator is guaranteed to be sufficient?
+\end{exercise}
+
+\begin{exercise}
+In \cref{sec:rescale} the loss from the power-of-two restriction is at most 6.02~dB. Give the
+condition on $A$ under which the loss is zero. Assuming $\log_2 (A/127)$ is uniformly distributed
+modulo 1 across layers, compute the average loss in decibels.
+\end{exercise}

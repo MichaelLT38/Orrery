@@ -1,0 +1,2 @@
+# Lab 6: the clock that the requantizer has to meet, 40 MHz.
+create_clock -name {clk} -period 25.0 [get_nets clk]

@@ -1,0 +1,26 @@
+# Radiant / Questa outputs (tools/build.lua, tools/regress.lua)
+build/
+*.log
+
+# MNIST (luajit tools/get_mnist.lua)
+datasets/
+
+# Torch7 fork: a separate git repository (see README, "Retraining")
+third_party/
+
+# editor / OS clutter
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# release zips of version 1
+dist/
+
+# code excerpts of the manual, pulled from the sources at every build (tools/excerpt.lua).
+# The other files in manual/generated/ are kept: they hold measurements, and the manual can
+# then be built on a PC that has neither the build reports nor the MNIST files.
+manual/generated/x-*.tex

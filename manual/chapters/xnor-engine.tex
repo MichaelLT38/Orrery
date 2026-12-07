@@ -1,0 +1,154 @@
+\chapter{The binary engine}\label{ch:xnor}
+
+The engine named \code{BNN} computes one layer of a binary network. It has no multiplier. Its
+arithmetic is 64 XNOR gates and a counter of ones, built from logic cells. After this chapter you
+can follow a row of 64 weights through the six stages of the engine, count the adders of its
+popcount, and explain why its last stage was divided in two.
+
+The mathematics is in \cref{ch:binary}. A hidden neuron outputs one when its count of agreements
+reaches a threshold (\cref{eq:threshold}), and an output neuron delivers a score
+(\cref{eq:score}).
+
+\section{The memories it uses}\label{sec:xn-mem}
+
+A neuron with $R$ rows has its weights in $R$ consecutive rows of the weight memory, and the
+neurons of a layer follow each other. The inputs of a layer are in one of two bit buffers of 16
+rows of 64 bits, and a hidden layer writes its outputs to the other one. The threshold of each
+neuron, or the constant of each score, is a word of the parameter memory, of which the engine
+uses the low 16 bits.
+
+\section{Six stages}\label{sec:xn-stages}
+
+The engine reads one weight row per clock from the first row of the first neuron to the last row
+of the last, without a pause between neurons. \Cref{tab:xn-stages} lists what happens to a row.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l p{0.74\textwidth}}
+\toprule
+Stage & \\
+\midrule
+0 & the addresses of a weight row, of the matching input row and of the neuron's threshold are presented \\
+1 & the three memories deliver, and the XNOR of the weight row and the input row is registered \\
+2 & the ones in each quarter of the 64 bits are counted \\
+3 & the four counts are added to the count of the row \\
+4 & the count of the row is added to the neuron's running count, or starts it if the row is the neuron's first \\
+5 & after a neuron's last row, the count is compared with the threshold, or the score is formed \\
+\bottomrule
+\end{tabular}
+\caption{The stages of the binary engine. A row spends one clock in each.}
+\label{tab:xn-stages}
+\end{table}
+
+Each stage passes on a valid bit, a flag for the first and one for the last row of a neuron, the
+number of the neuron and its threshold, as in \cref{sec:pat-valid}. Because the flags travel with
+the rows, the stages need no knowledge of the layer's shape, and the last row of one neuron is
+followed in the next clock by the first row of the next.
+
+A layer of $N$ neurons with $R$ rows keeps the engine busy for $N R + 5$ clocks. The hidden layer
+of the network of \cref{ch:binary} takes $\BnnHidden \cdot \BnnRowsOne + 5 = \num{3333}$ clocks and
+its output layer 45.
+
+\section{Counting ones}\label{sec:xn-popcount}
+
+The count of ones in 64 bits is a sum of 64 one-bit numbers. The engine builds it as a tree. A
+function adds pairs of bits, then pairs of the 2-bit results, and so on, and delivers the count
+of 16 bits after four levels of adders (\cref{sec:pat-function}). Stage 2 applies it to the four
+quarters of the row. Stage 3 adds the four 5-bit counts. The register between the two stages
+divides the tree into two halves of similar depth.
+
+The count of a row is at most 64 and has 7 bits. The running count of a neuron is at most
+\num{1024} for the 16 rows that a bit buffer can hold.
+
+\section{The last two stages}\label{sec:xn-last}
+
+\excerpt{xn-score}
+
+Stage 4 forms the new running count. Stage 5 works on the registered total of a neuron and on
+its threshold, which has travelled beside the rows through four registers.
+
+\excerpt{xn-final}
+
+In a hidden layer the result of the comparison becomes one bit of an output row. The engine
+collects 64 such bits and writes the row to the destination bit buffer, or writes a partial row
+after the last neuron. The collecting register starts with all bits set, which is the padding
+rule of \cref{sec:bnn-pad}.
+
+In an output layer the score is written to the trace memory, and the engine keeps the largest
+score so far with its index. A later score replaces the kept one only if it is larger, so the
+lowest index wins a tie. The index is the result of the instruction, and a network with a binary
+output layer needs no separate search for the largest output.
+
+\paragraph{Sixteen bits.} A threshold or a score constant is used as a signed 16-bit value,
+although its parameter word has 32 bits. A count is at most \num{1024}, so a threshold outside
+the range of 16 bits could never be reached or never be missed, and a comparison of 16 bits is
+about half as deep in logic as one of 32.
+
+\begin{buildlesson}
+Stages 4 and 5 were one stage at first. In one clock the engine added the row count to the
+running count, doubled the total, added the constant, compared the score with the best one and
+enabled the registers. The source records this as a path of 39 levels of logic. It met the
+clock in the build in which it was written and failed after an unrelated change had moved the
+placement. The register between the stages costs one clock per layer. The slowest path of the
+design is still in stage 5, from \BnnPathFrom{} to \BnnPathTo{} over \BnnPathLevels{} levels, and
+it now has the margin that \cref{ch:timing} reports.
+\end{buildlesson}
+
+\section{The delay line}\label{sec:xn-delay}
+
+The threshold of a neuron is read from the parameter memory in stage 1 and used in stage 5. In
+between it is copied from register to register once per clock. The synthesis tool recognises
+such a chain as a shift register and, left alone, implements it in a block RAM that is read and
+written at one address in every clock. That breaks the row rule of \cref{sec:row-rule}. An
+attribute keeps the chain in flip-flops (\cref{sec:pat-attribute}). The chain is four stages of
+16 bits, 64 flip-flops.
+
+\section{Speed and cost}
+
+The engine processes 64 weights per clock, eight times as many as the INT8 engines, because a
+row of the weight memory holds 64 of them. Over the whole program, including the fetches of the
+sequencer, the design computes \BnnProductsPerClock{} products per clock, and an image takes
+\num{\BnnClocks} clocks.
+
+The engine occupies \BnnCellsXnor{} logic cells, \BnnShareXnor\,\% of what synthesis reports for the
+design \code{npu_bnn}, and no multiplier block. It is the only engine that contains its own
+arithmetic, and it is the largest of the three.
+
+\section*{Exercises}
+
+\begin{exercise}
+Count the adders of the function that counts the ones in 16 bits, by width, and estimate its
+logic cells with one cell per bit of an adder's result. Do the same for the adder of the four
+5-bit counts. Compare your total for one row with the size of the engine and say where the
+other cells are.
+\end{exercise}
+
+\begin{exercise}
+A layer has neurons with a single row. State the values of the first-row and the last-row flag
+for its rows, and follow two consecutive neurons through stages 4 and 5. Confirm that the
+running count of the first neuron does not leak into the second.
+\end{exercise}
+
+\begin{exercise}
+The threshold is read for every row of a neuron, although it is needed once. Explain what
+reading it only for the last row would save and what it would cost in control logic. Take into
+account that the parameter memory is read through the engine port.
+\end{exercise}
+
+\begin{exercise}
+Prove that the rule ``replace the kept score only by a larger one'' returns the lowest index
+among the largest scores. Then give the rule that would return the highest index.
+\end{exercise}
+
+\begin{exercise}
+The engine reads 64 weights per clock. Explain what limits this number on this chip, and
+describe a design that reads 128 per clock with the memories of \cref{ch:chip}. Estimate what it
+would do to the clocks per image of the network of \cref{ch:binary} and to the number of logic
+cells.
+\end{exercise}
+
+\begin{exercise}
+A hidden layer has 100 neurons. State how many rows it writes to the destination bit buffer and
+what the bits of the last row hold. Then explain why the next layer computes correct counts
+from this row without knowing that the layer had 100 outputs.
+\end{exercise}

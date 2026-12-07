@@ -1,0 +1,189 @@
+\chapter{The fully connected engine}\label{ch:matvec}
+
+The engine named \code{MATVEC} computes one fully connected layer on the eight processing
+elements. After this chapter you can account for every clock of a layer, lay out the weights of
+a layer in the weight memory, and describe the mode in which the engine computes two images in
+one pass.
+
+\section{What one instruction computes}\label{sec:mv-what}
+
+A layer with $n$ inputs is computed in groups of eight outputs. For group $g$ and lane $L$, which
+together are output $8g + L$, the engine computes
+\begin{equation}\label{eq:matvec}
+  \acc = a_0[b + 8g + L] + \sum_{i=0}^{n-1} W[r + g\,n + i][L] \cdot x[i],
+\end{equation}
+where $W[\,\cdot\,][L]$ is byte $L$ of a row of the weight memory, $x$ is the source buffer, $a_0$
+is the parameter memory, and $r$ and $b$ are the first weight row and the first parameter index
+of the layer, both operands of the instruction. The requantizer turns each sum into an 8-bit
+value (\cref{sec:requant}). The engine writes the value to position $8g + L$ of the destination
+buffer and the sum to the same position of the trace memory.
+
+\paragraph{The layout of the weights.} A row of the weight memory holds the weights of the eight
+outputs of one group for one input. The rows of a group follow each other in the order of the
+inputs, and the groups follow each other. The engine therefore reads the rows of a layer in
+ascending order from the first to the last, and its row counter only counts up.
+
+A layer whose number of outputs is not a multiple of eight leaves lanes without an output. The
+second layer of the perceptron has ten outputs in two groups, and six lanes of the second group
+hold weights of zero. Those six processing elements multiply by zero for 64 clocks.
+
+\section{The clocks of a group}\label{sec:mv-group}
+
+A group takes $n + 19$ clocks in four phases (\cref{eq:matvec-clocks}).
+
+\excerpt{mv-states}
+
+\paragraph{Load, 8 clocks.} Each processing element starts a new sum with its own start value. The
+start values come from the parameter memory, which delivers one word per clock. Eight sums are
+therefore started in eight clocks, one after another.
+
+\paragraph{Issue, $n$ clocks.} In each clock the engine presents the address of one weight row and
+of one activation. The data arrive a clock later and are stored in the engine's operand
+registers. In the clock after that they are at the processing elements.
+
+\excerpt{mv-pipe}
+
+The flags \code{v1} and \code{v2} follow each address through these two steps, in the pattern
+of \cref{sec:pat-valid}. All eight processing elements receive the same activation and their own
+byte of the weight row.
+
+\paragraph{Drain, 3 clocks.} After the last address the engine waits until the last operands have
+passed the two steps, and one clock more. The rule of the processing elements requires that a
+sum is handed over no earlier than two clocks after its last operands were given
+(\cref{tab:rule6}).
+
+\paragraph{Scan, 8 clocks.} The engine hands one sum per clock to the requantizer, lane 0 first.
+
+The requantized values return four clocks after each hand-off, in the same order, and the engine
+writes them as they arrive. The last four values of a group return while the next group is in
+its load phase. Neither the scan phase nor the load phase reads an activation, so the buffers
+are free for the writes.
+After the last group the engine waits for its last four values and then reports that it has
+finished.
+
+\Cref{fig:mv-timeline} shows a group with three inputs.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=4.6mm, y=5.2mm]
+  \foreach \k in {0,...,25} { \node[lbl] at (\k, 1) {\k}; }
+  \node[lbl, anchor=east] at (-0.8, 1) {clock};
+  % phases
+  \node[lbl, anchor=east] at (-0.8, 0) {phase};
+  \foreach \k in {0,...,7}   { \node[font=\footnotesize] at (\k, 0) {L}; }
+  \foreach \k in {8,...,10}  { \node[font=\footnotesize] at (\k, 0) {I}; }
+  \foreach \k in {11,...,13} { \node[font=\footnotesize] at (\k, 0) {D}; }
+  \foreach \k in {14,...,21} { \node[font=\footnotesize] at (\k, 0) {S}; }
+  % start of sums
+  \node[lbl, anchor=east] at (-0.8, -1) {sum started, lane};
+  \foreach \k in {0,...,7} { \node[font=\footnotesize] at (\k, -1) {\k}; }
+  % address, operands at the PEs
+  \node[lbl, anchor=east] at (-0.8, -2) {address of input};
+  \foreach \k/\i in {8/0, 9/1, 10/2} { \node[font=\footnotesize] at (\k, -2) {\i}; }
+  \node[lbl, anchor=east] at (-0.8, -3) {input multiplied};
+  \foreach \k/\i in {10/0, 11/1, 12/2} { \node[font=\footnotesize] at (\k, -3) {\i}; }
+  % hand-off and write
+  \node[lbl, anchor=east] at (-0.8, -4) {handed over, lane};
+  \foreach \k in {14,...,21} { \pgfmathtruncatemacro{\l}{\k-14} \node[font=\footnotesize] at (\k, -4) {\l}; }
+  \node[lbl, anchor=east] at (-0.8, -5) {written, lane};
+  \foreach \k in {18,...,25} { \pgfmathtruncatemacro{\l}{\k-18} \node[font=\footnotesize] at (\k, -5) {\l}; }
+\end{tikzpicture}
+\caption{One group of the fully connected engine with $n = 3$ inputs. The phases are load (L),
+issue (I), drain (D) and scan (S). The group takes $3 + 19 = 22$ clocks, and its last values
+are written while the next group loads.}
+\label{fig:mv-timeline}
+\end{figure}
+
+\section{The engine port in use}\label{sec:mv-port}
+
+The whole datapath of the engine is the following assignment of the response structure.
+
+\excerpt{mv-port}
+
+The engine contains no arithmetic. It is counters, a state machine and the two operand
+registers, and in the design \code{npu} it occupies \NpuCellsMv{} logic cells of the
+\num{\NpuSynthCells} that synthesis reports (\cref{ch:flow}). The multipliers, the accumulators
+and the requantizer that do the work belong to the platform.
+
+\section{Two images in one pass}\label{sec:mv-dual}
+
+In a build with processing elements of the kind \code{mac_pair}, the instruction has a flag
+\code{dual}. Each multiplier block then multiplies one weight by two activations
+(\cref{sec:mac-pair}). The first image is in activation buffer A and the second in buffer B, at
+the same addresses, and the memory system delivers both in the same clock.
+
+Three things change in the engine.
+
+\begin{itemize}
+  \item The scan phase hands over 16 sums, eight per image, and lasts 16 clocks. A group takes
+        $n + 27$ clocks.
+  \item The values of the first image are written to buffer A and those of the second to
+        buffer B.
+  \item A layer cannot use one buffer as its source and the other as its destination, because
+        each image needs both. Each buffer is divided into two halves of \num{1024} bytes. A layer
+        reads one half and writes the other, and a flag of the instruction says which. Two
+        layers alternate between the halves. A layer in this mode has at most \num{1024} inputs.
+\end{itemize}
+
+The program for two images runs both layers once and then searches each buffer for its largest
+output. It takes \num{\NpuDualClocks} clocks per image, where the program for one image takes
+\num{\NpuClocks}. The weights are read once for both images.
+
+The mode does not double the rate at which the board classifies images from the PC, which is
+set by the link (\cref{sec:link-host}). Its value is in what it shows. One block of the chip does
+the work of two multipliers when the operands are narrow enough, and the price is the
+accumulators in logic cells.
+
+\section{Operands that are refused}\label{sec:mv-illegal}
+
+The engine refuses an instruction with no groups, with a shift above 31, with parameters that
+would reach past the end of the parameter memory, with the flag \code{dual} in a build that
+lacks the mode, and, outside that mode, with a source or a destination that is not a buffer or
+with a source equal to the destination. It then reports \code{done} with an error in the
+following clock and has written nothing (\cref{sec:seq-errors}).
+
+The last of these conditions protects a rule of the memories. An activation buffer has one
+address input, so it cannot be read and written in the same clock, and a layer that read and
+wrote the same buffer would also overwrite inputs that later groups still need.
+
+\section*{Exercises}
+
+\begin{exercise}
+Draw the timeline of \cref{fig:mv-timeline} for two consecutive groups with $n = 3$. Mark the
+clocks in which the destination buffer is written and the clocks in which the source buffer is
+read, and confirm that no clock has both for the same buffer when source and destination
+differ.
+\end{exercise}
+
+\begin{exercise}
+Explain with \cref{tab:rule6} why the drain phase has three clocks. State which of the three
+could be removed if the rule allowed a hand-off one clock after the last operands, and what the
+utilisation of a group with $n = 64$ would become.
+\end{exercise}
+
+\begin{exercise}
+The load phase and the scan phase each use the parameter memory, which delivers one word per
+clock. A designer proposes to start the sums of the next group during the scan phase of the
+present one, to save eight clocks per group. Find the conflict, and decide whether it exists in
+a build with \code{mac_acc}, in a build with \code{mac_pair}, or in both.
+\end{exercise}
+
+\begin{exercise}
+A layer has 784 inputs and 30 outputs. Give the number of groups, the rows of weight memory, the
+number of processing elements that multiply by zero in the last group, and the clocks of the
+layer. Then give the same figures if the layer is split into two instructions of 24 and 6
+outputs, and say whether the split helps.
+\end{exercise}
+
+\begin{exercise}
+In the mode with two images, the first layer of the perceptron reads the lower half of each
+buffer and writes the upper half. Give the addresses at which the PC writes the two images and
+the addresses from which the two searches for the largest output read, for a program of two
+layers.
+\end{exercise}
+
+\begin{exercise}
+The zero weights of unused lanes cost no accuracy and no extra clocks. State what they do cost.
+Then describe the change to the engine that would avoid the cost and estimate its size in logic
+cells.
+\end{exercise}

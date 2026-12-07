@@ -1,0 +1,257 @@
+\chapter{Platform and engines}\label{ch:anatomy}
+
+The three designs that execute a program share one structure. A platform holds the memories,
+talks to the PC and runs the program. Engines do the arithmetic of one kind of layer each. After
+this chapter you can follow one image through the chip, read the port that connects an engine to
+the platform, say what each of the four bitstreams contains, and read the interface between the
+PC and the chip. The fourth design, the table network, keeps the link and the registers of the
+platform and replaces everything else by its network (\cref{ch:lutnet}).
+
+\section{The blocks}\label{sec:blocks}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \node[lbl] (pc) at (-27, 58) {PC};
+  \node[block, minimum width=24mm] (link) at (0, 58) {link};
+  \node[block, minimum width=24mm] (boot) at (0, 78) {boot loader};
+  \node[block, minimum width=24mm, minimum height=13mm] (seq) at (0, 28) {sequencer};
+  \node[mem, minimum width=72mm, minimum height=14mm] (mem) at (66, 58)
+    {memories\\[-1pt]{\footnotesize weights, activations, parameters, program, trace, registers}};
+  \node[block, minimum width=62mm, minimum height=10mm] (eng) at (71, 26) {engines};
+  \node[block, minimum width=34mm] (pe) at (57, 2) {8 processing elements};
+  \node[block, minimum width=24mm] (rq) at (90, 2) {requantizer};
+  \draw[bus, {Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}] (pc) -- (link);
+  \draw[bus, {Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}] (link) -- node[lbl, above] {bytes} (mem);
+  \draw[wire] (boot.east) -| node[lbl, above, pos=0.28] {at power-up} ([xshift=-14mm]mem.north);
+  \draw[wire, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (link) -- node[lbl, left] {run, result} (seq);
+  \draw[wire] (34, 51) -- node[lbl, right, pos=0.4] {program} (34, 31.5) -- (12, 31.5);
+  \draw[wire, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (12, 25) -- node[lbl, below] {start, done} (40, 25);
+  \draw[bus, {Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}] (84, 31) -- node[lbl, right] {requests and data} (84, 51);
+  \draw[wire] (57, 21) -- node[lbl, left] {operands} (pe.north);
+  \draw[wire] (pe) -- node[lbl, above] {sums} (rq);
+  \draw[wire] (rq.north) -- node[lbl, right] {8-bit values} (90, 21);
+\end{tikzpicture}
+\caption{The blocks of a design that executes programs. The engines of a bitstream are a
+selection of \code{MATVEC}, \code{CONV}, \code{BNN} and \code{ARGMAX}. The boot loader writes the
+model into the memories at power-up.}
+\label{fig:blocks}
+\end{figure}
+
+\Cref{fig:blocks} shows the blocks. The platform consists of the following parts.
+
+\begin{description}
+  \item[The link] It receives frames from the PC and sends replies. A frame writes bytes to a
+        memory, reads bytes, or starts a program (\cref{ch:link}).
+  \item[The memories] They hold the weights, two activation buffers, the parameters of each
+        output, the program, a trace of the sums, and the registers. Each has a port for the PC
+        and a port for the engines (\cref{ch:memories}).
+  \item[The sequencer] It fetches the instructions of the program one after another and starts
+        the engine that each one names (\cref{ch:sequencer}).
+  \item[The boot loader] In the default design it reads a model from the flash chip at power-up,
+        writes it into the memories as the PC would, and tests it (\cref{ch:sequencer}).
+  \item[The processing elements and the requantizer] The eight multipliers with their
+        accumulators, and the one pipeline that turns a sum into an 8-bit value. They belong to
+        the platform because every INT8 engine uses them (\cref{ch:pe}).
+\end{description}
+
+An engine owns no memory and no multiplier. It is a controller that asks the platform for memory
+reads and writes, gives operands to the processing elements, and reports when it has finished.
+
+\section{One image through the chip}\label{sec:walk}
+
+The perceptron classifies an image in the following steps. The numbers of clocks are those of
+\cref{ch:dataflow}.
+
+\begin{enumerate}
+  \item The PC sends the 784 pixel values in four frames that write them to activation buffer A.
+        It then sends a frame that starts the program at instruction 0.
+  \item The sequencer fetches the first instruction from the program memory. Its first byte
+        names the engine for fully connected layers. The sequencer hands the other bytes to that
+        engine and starts it.
+  \item The engine computes the first layer in eight groups of eight outputs. In each of 784
+        clocks per group it asks for one row of the weight memory and one value of buffer A and
+        gives them to the processing elements. It then hands the eight sums to the requantizer
+        and writes the eight values that come back to buffer B. This takes \num{6428} clocks.
+  \item The sequencer fetches the second instruction and starts the same engine again, now from
+        buffer B to buffer A, in two groups. This takes 170 clocks.
+  \item The third instruction starts the engine that finds the largest of the ten outputs. Its
+        index is the answer.
+  \item The fourth instruction ends the program. The link sends the answer and the number of
+        clocks to the PC.
+\end{enumerate}
+
+The program has run for \num{\NpuClocks} clocks, which is \NpuMicros{} microseconds. Sending the
+image took longer. At an SPI clock of \BoardSck~MHz, 784 bytes need more than a millisecond. The
+PC therefore measures \num{\NpuLinkPerSecond} images per second where the chip alone could
+compute \num{\NpuPerSecond}.
+
+\section{The engine port}\label{sec:engport}
+
+Every engine has the same port. The platform sends one request structure to all engines.
+
+\excerpt{eng-req}
+
+Each engine answers with a response structure.
+
+\excerpt{eng-rsp}
+
+The file \code{rtl/npu/eng_pkg.sv} states six rules for this port. The three that shape every
+engine are the following.
+
+\begin{itemize}
+  \item Every memory read returns its data one clock after the address. An engine's pipeline is
+        built on this delay.
+  \item The platform starts one engine at a time, and an engine that is not running asserts no
+        strobe. A strobe is a signal that causes an action, such as a write enable.
+  \item A processing element computes one sum at a time. The rule that fixes the clocks in which
+        an engine may start a sum, give operands and hand a sum over is the subject of
+        \cref{ch:pe}.
+\end{itemize}
+
+\paragraph{Combining the responses.} Several engines drive the same fields of the response, for
+example the address of the weight memory. The platform has to select the response of the engine
+that is running. The usual circuit for this is a multiplexer on every bit, controlled by which
+engine is busy. This design uses an OR of all responses, which gives the same result if every
+idle engine contributes zeros.
+
+Forcing an idle engine to zero costs an AND gate per bit. The platform avoids most of these
+gates. Each engine declares, in a constant named \code{drives}, which fields it drives at all.
+The platform masks an idle engine only on the fields that another engine of the same bitstream
+drives too.
+
+\excerpt{core-combine}
+
+The constants are known to the synthesis tool, so a field with one driver becomes a wire, and a
+bitstream with one engine has no combining logic at all. The same source text serves every
+bitstream.
+
+\begin{designrule}
+No multiplexer in the platform names an engine, and the memories and the sequencer do not change
+when one is added. The slot of an engine is its opcode minus one, so the sequencer starts an
+engine without a table. Adding an engine still touches several files. Its instruction is an
+entry of the interface definition. The package \code{eng_pkg} names its slot and counts the
+slots. The core instantiates it in its slot of \code{rsp} and \code{drv} under a parameter of
+its own, which the top-level modules set, and may report it in \code{CAPS}. The lists of sources
+and the bind statements of the testbenches name it. Lab~10 adds an engine and lists the files.
+\end{designrule}
+
+\section{The four bitstreams}\label{sec:bitstreams}
+
+Parameters of the top-level module select what a bitstream contains. \Cref{tab:contents} lists
+the four.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{l l p{0.33\textwidth} l}
+\toprule
+Design & Engines & Processing elements & Other \\
+\midrule
+\code{npu}     & \code{MATVEC}, \code{ARGMAX} & 8 blocks, each as two multipliers, 24-bit sums & staging, boot loader \\
+\code{npu_cnn} & \code{CONV}, \code{MATVEC}, \code{ARGMAX} & 8 blocks, 32-bit sums inside the blocks & \\
+\code{npu_bnn} & \code{BNN}, \code{ARGMAX} & none & bit buffers \\
+\code{lutnet}  & none & none & the network as logic \\
+\bottomrule
+\end{tabular}
+\caption{What each bitstream contains. Staging is a second input buffer that the PC may fill
+while a program runs.}
+\label{tab:contents}
+\end{table}
+
+The engines for the three kinds of layers do not fit on the chip together, so each design holds
+the engines of one network. A design reports what it contains in its \code{CAPS} register, and the
+software on the PC reads that register to find out which design is on the board.
+
+\section{The interface to the PC}\label{sec:contract}
+
+The interface between the PC and the chip is called the contract. It has four parts, and
+\cref{app:reference} lists every number of it.
+
+\paragraph{Commands.} The link knows four commands. \code{WRITE} and \code{READ} transfer bytes
+to and from an address. \code{RUN} starts the program at a given instruction and is answered when
+the program ends. \code{ECHO} returns its payload and tests the link.
+
+\paragraph{The address map.} All memories and the registers share one space of byte addresses.
+The upper bits of an address select a region, such as the weights or the program, and the lower
+bits are an offset inside it.
+
+\paragraph{Registers.} Sixteen words of 32 bits describe the chip to the PC. They hold an identifier, the
+version of the contract, the contents of the bitstream, the state, the result and the duration
+of the last program, and counters.
+
+\paragraph{Instructions.} A program is a sequence of up to 32 instructions of 16 bytes. The first
+byte is the opcode. The operands of every instruction are at the same byte positions, so that a
+field such as the source buffer is found in the same place whatever the engine.
+
+\paragraph{One definition.} The contract is defined in one file, \code{spec/orrery.lua}. An
+instruction is defined there as a list of fields.
+
+\excerpt{spec-argmax}
+
+A generator writes the SystemVerilog package of the hardware from this file. Each instruction
+becomes a packed structure that covers the operand bytes.
+
+\excerpt{pkg-op-matvec}
+
+An engine lays this structure over the operand bytes that the sequencer hands it and reads the
+fields by name.
+
+\excerpt{matvec-operands}
+
+The software on the PC loads the same file and assembles instructions from field names. The
+exporter of the perceptron builds its program in this way.
+
+\excerpt{mlp-layers}
+
+The program of \cref{sec:walk} is \code{layer1(A)}, \code{layer2()}, \code{argmax(A)} and the
+instruction that halts. No file other than the definition contains a bit position of an
+instruction, a register or an address. The tables of \cref{app:reference} are generated from it
+as well.
+
+\begin{buildlesson}
+In the first version of this project the instruction set was written out by hand in six places:
+in the comments of a package, in two hardware modules, in three training scripts, in the PC's
+tools and in each testbench. Every new flag meant six edits, and the flag byte of the first
+engine was full after four additions. The single definition was the first step of the second
+version, before any hardware changed.
+\end{buildlesson}
+
+\section*{Exercises}
+
+\begin{exercise}
+Using \cref{app:reference}, write the 16 bytes of the first instruction of the perceptron's
+program in hexadecimal. The layer has \MlpInputs{} inputs, \MlpGroupsOne{} groups, a shift of
+\MlpShiftOne, reads buffer A, writes buffer B, applies the ReLU, and its weights and parameters
+start at row 0 and index 0.
+\end{exercise}
+
+\begin{exercise}
+Give the 24-bit address of byte 2 of parameter word 70, and of the register that holds the
+number of clocks of the last program. Say why an access to the registers must start at a
+multiple of four.
+\end{exercise}
+
+\begin{exercise}
+A bitstream contains two engines. One drives the fields \code{w_row}, \code{a_addr} and
+\code{d_wdata}. The other drives \code{w_row} and \code{xw_wdata}. State for each field of each
+engine whether the platform masks it, and count the AND gates that the combining needs, using
+the widths in the response structure.
+\end{exercise}
+
+\begin{exercise}
+The combining could also be built as a multiplexer that selects the response of the busy engine.
+For a field of $w$ bits that $k$ engines drive, compare the number of 4-input lookup tables of
+the two circuits for $k = 2$ and $k = 3$. Assume the busy flags are available as single signals.
+\end{exercise}
+
+\begin{exercise}
+The \code{CAPS} register reports the width of the accumulators minus one in a field of six bits.
+Give the value of that field for the designs \code{npu} and \code{npu_cnn} of \cref{tab:contents}.
+Explain what the software on the PC does with it before it loads a model.
+\end{exercise}
+
+\begin{exercise}
+Step 3 of \cref{sec:walk} takes \num{6428} clocks and step 4 takes 170. Derive both numbers from
+\cref{eq:matvec-clocks}.
+\end{exercise}

@@ -1,0 +1,11 @@
+# Bitstreams for the UPduino 3.0 (iCE40UP5K-SG48) and, named fomu_*, for the Fomu PVT (iCE40UP5K-UWG30).
+# Write one to the board with: luajit host/cli.lua program <name>
+# name | built | cells and memories | Fmax (slow corner, 100 C; the design runs at 24 MHz) | contents | git commit | src = fingerprint of the sources (tools/check_bitstreams.lua)
+npu         | 2026-12-01 | LUT4 3984 of 5280 (75 %) | DSP 8 | EBR 21 | SPRAM 4 | Fmax 35.33 MHz | INT8 MLP + flash boot (default) | commit f43f256 | src 57ded34f0393
+npu_bnn     | 2026-12-01 | LUT4 3173 of 5280 (60 %) | DSP 0 | EBR 25 | SPRAM 4 | Fmax 33.92 MHz | binarized XNOR-popcount network | commit f43f256 | src 666e620ac5f2
+npu_cnn     | 2026-12-01 | LUT4 3556 of 5280 (67 %) | DSP 8 | EBR 26 | SPRAM 4 | Fmax 33.30 MHz | CNN: systolic conv + MATVEC | commit f43f256 | src ce4e90e9983d
+lutnet      | 2026-12-01 | LUT4 4249 of 5280 (80 %) | DSP 0 | EBR 2 | SPRAM 0 | Fmax 28.87 MHz | LUT-native network (no weights) | commit f43f256 | src 8299d7e4fc55
+fomu_npu    | 2026-12-01 | LUT4 4644 of 5280 (88 %) | DSP 8 | EBR 21 | SPRAM 4 | Fmax 51.40 (clk48, 48), 29.67 (clk24, 24) MHz | Fomu: INT8 MLP, two images per pass, staging | commit f43f256 | src a0200e24bcf1
+fomu_bnn    | 2026-12-01 | LUT4 4352 of 5280 (82 %) | DSP 0 | EBR 25 | SPRAM 4 | Fmax 56.29 (clk48, 48), 31.14 (clk24, 24) MHz | Fomu: binarized XNOR-popcount network | commit f43f256 | src e10d2b03920e
+fomu_cnn    | 2026-12-01 | LUT4 4739 of 5280 (90 %) | DSP 8 | EBR 26 | SPRAM 4 | Fmax 54.47 (clk48, 48), 28.76 (clk24, 24) MHz | Fomu: CNN, systolic conv + MATVEC | commit f43f256 | src e10d2b03920e
+fomu_lutnet | 2026-12-01 | LUT4 4500 of 5280 (85 %) | DSP 0 | EBR 2 | SPRAM 0 | Fmax 52.28 (clk48, 48), 29.77 (clk24, 24) MHz | Fomu: the smaller LUT network of model/lutnet_fomu | commit f43f256 | src 550357bcd8df

@@ -1,0 +1,12 @@
+n_in = 784
+n_hidden = 256
+n_out = 10
+rows1 = 13
+rows2 = 4
+w_base = 8192
+w_base2 = 11520
+thr_base1 = 128
+thr_base2 = 384
+pc = 8
+float_test_acc = 0.9556
+int_test_acc = 0.9548

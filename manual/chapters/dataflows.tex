@@ -1,0 +1,322 @@
+\chapter{Schedules and dataflows}\label{ch:dataflow}
+
+A layer is a fixed set of products and sums. A hardware design decides which multiplier computes
+which product in which clock, and where the operands are at that moment. After this chapter you
+can write a layer as a loop nest, name the dataflow of each engine in this book, derive the
+utilisation of a schedule, and derive the skew of the convolution engine from a mapping of the
+loop nest onto space and time. The chapter ends with the measurement of one layer computed in
+two ways.
+
+\section{A layer as a loop nest}\label{sec:loops}
+
+A fully connected layer with $n$ inputs and $m$ outputs computes $m n$ products:
+\begin{lstlisting}[style=plain]
+for o in 0 .. m-1:              # outputs
+    acc[o] = start[o]
+    for i in 0 .. n-1:          # inputs
+        acc[o] += W[o][i] * x[i]
+\end{lstlisting}
+The two loops can be exchanged, because the sums are exact and their order does not matter. A
+design with $P$ multipliers runs $P$ iterations of one loop at the same time. The choice of that
+loop, and of what stays in place while the rest moves, is called the dataflow. Sze et
+al.~\cite{sze2017} name the dataflows by what stays in place.
+
+\paragraph{Output-stationary.} Each multiplier owns one output. Its accumulator holds
+\code{acc[o]} for the whole inner loop. In clock $i$ every multiplier receives the same input
+$x_i$ and its own weight $W_{o,i}$. The partial sums stay in place, and the inputs and the weights
+stream past. The design needs $P$ new weights and one new input in every clock.
+
+\paragraph{Weight-stationary.} Each multiplier holds a set of weights for the whole layer and
+applies them to a stream of inputs. This is possible when the same weights are used many times,
+as in a convolution, where a channel's nine weights are used at every position
+(\cref{sec:conv-count}). The design reads each weight from the large memory once.
+
+\Cref{fig:dataflows} shows the two arrangements as they are built in this book. The
+fully connected engine of \cref{ch:matvec} is output-stationary with $P = 8$. It computes eight
+outputs at a time, and a layer with more than eight outputs is computed in groups of eight. The
+convolution engine of \cref{ch:conv} is weight-stationary with one multiplier per output channel.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1mm, y=1mm]
+  % ---- (a) output-stationary ----
+  \node[mem, minimum width=62mm] (wm) at (31, 40) {weight memory: one row of eight weights per clock};
+  \foreach \k in {0,...,7} {
+    \node[block, minimum width=6.4mm, minimum height=8mm, inner sep=0pt] (a\k) at (\k*8 + 3, 22) {\footnotesize\k};
+    \draw[wire] (\k*8 + 3, 37.2) -- (a\k.north);
+  }
+  \node[mem, minimum width=22mm] (ab) at (-20, 9) {activations};
+  \draw[semithick] (ab.east) -- (59, 9);
+  \foreach \k in {0,...,7} { \draw[wire] (\k*8 + 3, 9) -- (a\k.south); \fill (\k*8 + 3, 9) circle (0.5); }
+  \node[lbl] at (31, 5) {one activation per clock, to all eight};
+  \node[font=\small] at (31, 48) {(a) fully connected engine: the sums stay, weights and activations stream};
+  % ---- (b) weight-stationary ----
+  \begin{scope}[yshift=-50mm]
+    \node[mem, minimum width=22mm] (pb) at (-20, 22) {pixels};
+    \foreach \k in {0,...,7} {
+      \node[block, minimum width=6.4mm, minimum height=8mm, inner sep=0pt] (b\k) at (\k*8 + 3, 22) {\footnotesize\k};
+      \node[mem, minimum width=6.4mm, minimum height=5mm, inner sep=0pt] (w\k) at (\k*8 + 3, 33) {\tiny 9\,w};
+      \draw[wire] (w\k.south) -- (b\k.north);
+    }
+    \draw[wire] (pb.east) -- (b0.west);
+    \foreach \k/\n in {0/1, 1/2, 2/3, 3/4, 4/5, 5/6, 6/7} { \draw[wire] (b\k.east) -- (b\n.west); }
+    \node[lbl] at (31, 14) {one pixel per clock, passed from each multiplier to the next};
+    \node[font=\small] at (31, 41) {(b) convolution engine: the weights stay, pixels stream};
+  \end{scope}
+\end{tikzpicture}
+\caption{The two dataflows on the eight multipliers. The numbered boxes are the processing
+elements, each a multiplier with its accumulator.}
+\label{fig:dataflows}
+\end{figure}
+
+\section{Utilisation}\label{sec:util}
+
+A schedule is judged by the share of clocks in which the multipliers do useful work. Define the
+utilisation of an engine as
+\begin{equation}\label{eq:util}
+  U = \frac{\text{clocks in which the processing elements are given operands}}
+           {\text{clocks in which the engine is running}} .
+\end{equation}
+The chip counts both quantities in the registers \code{ENG_ISSUE} and \code{ENG_BUSY}, so $U$ can
+be measured on the board for any program.
+
+\paragraph{The fully connected engine.} One group of eight outputs with $n$ inputs takes
+\begin{equation}\label{eq:matvec-clocks}
+  8 + n + 3 + 8 = n + 19 \text{ clocks.}
+\end{equation}
+The four terms are the phases of the engine. It starts a new sum in each of the eight processing
+elements, one per clock. It issues the $n$ inputs. It waits three clocks for the last products to
+arrive in the accumulators. It hands the eight sums to the requantizer, one per clock.
+\Cref{ch:matvec} explains why each phase has the length it has. A layer of $G$ groups takes
+$G(n + 19) + 4$ clocks, where the last four are the time the last sum spends in the requantizer.
+For long layers the utilisation approaches
+\begin{equation}\label{eq:matvec-util}
+  U = \frac{n}{n + 19} .
+\end{equation}
+It is 97.6\,\% for $n = 784$ and 77\,\% for $n = 64$. The fixed cost of 19 clocks per group is
+small against a long dot product and large against a short one.
+
+\paragraph{The convolution engine.} One output position takes ten clocks, of which nine carry a
+tap. The tenth is a clock without an operand that the processing elements need before they start
+a new sum. A layer with $p$ positions takes $10p + 37$ clocks, and for large $p$
+\begin{equation}\label{eq:conv-util}
+  U = \frac{9}{10} .
+\end{equation}
+
+\paragraph{Measured.} The perceptron's program runs a layer of 8 groups with 784 inputs, a layer
+of 2 groups with 64 inputs, and a search for the largest of ten outputs, which takes 12 clocks.
+By \cref{eq:matvec-clocks} the engines run for
+\[
+  \bigl(8 \cdot 803 + 4\bigr) + \bigl(2 \cdot 83 + 4\bigr) + 12 = \num{6610} \text{ clocks}
+\]
+and issue operands in $8 \cdot 784 + 2 \cdot 64 = \num{6400}$ of them. The chip's counters report
+\num{\NpuEngClocks} engine clocks per image and a utilisation of \NpuUtil\,\%. For the convolutional
+network the same arithmetic gives $(10 \cdot 676 + 37) + (2 \cdot 1371 + 4) + 12 = \num{9555}$ engine
+clocks, and the counters report \num{\CnnEngClocks} and a utilisation of \CnnUtil\,\%.
+
+\section{Mapping the convolution onto space and time}\label{sec:spacetime}
+
+The convolution computes one product for every output position $p$, tap $t$ and channel $c$,
+\[
+  \acc[p][c] \mathrel{+}= w[c][t] \cdot u[p][t], \qquad 0 \le p < p_{\max}, \quad 0 \le t \le 8, \quad 0 \le c \le 7,
+\]
+where $u[p][t]$ is the pixel under tap $t$ of the window at position $p$. A hardware design assigns
+to each triple $(p, t, c)$ a multiplier and a clock. Kung~\cite{kung1982} calls a design systolic
+when these two assignments are linear in the indices and every operand moves only between
+neighbouring multipliers. The assignments of the convolution engine are
+\begin{equation}\label{eq:spacetime}
+  S(p, t, c) = c, \qquad T(p, t, c) = 10\,p + t + c .
+\end{equation}
+The multiplier is the channel. The clock has three terms, and each follows from a requirement.
+
+\begin{description}
+  \item[The term $t$] A multiplier computes one product per clock, so the nine taps of a position
+        occupy nine consecutive clocks.
+  \item[The term $10p$] Successive positions follow each other with a period of ten clocks, nine
+        for the taps and one that the accumulator needs between two sums (\cref{ch:pe}).
+  \item[The term $c$] The pixel $u[p][t]$ is the same for all channels. It could be sent to all
+        eight multipliers in the same clock. The engine instead passes it from multiplier $c$ to
+        multiplier $c + 1$ through a register, so that multiplier $c$ sees every pixel $c$ clocks
+        after multiplier 0.
+\end{description}
+
+The weight $w[c][t]$ is needed by multiplier $c$ in the clocks $10p + t + c$ for all $p$. It never
+has to move. Each multiplier keeps its nine weights in a small memory and addresses it with the
+tap number.
+
+\begin{proposition}\label{prop:skew}
+With the assignments of \cref{eq:spacetime}, no multiplier is given two products in one clock.
+The sum of position $p$ and channel $c$ is complete when the first tap of position $p + 1$
+arrives at multiplier $c$, in clock $H(p, c) = 10(p + 1) + c$, and no two sums are complete in
+the same clock.
+\end{proposition}
+\begin{proof}
+For a fixed multiplier $c$ the clock $10p + t + c$ determines $p$ and $t$, because
+$0 \le t \le 8 < 10$. This proves the first statement. For the second, suppose $H(p, c) = H(p', c')$.
+Then $10(p - p') = c' - c$. The right side lies between $-7$ and $7$ and is a multiple of ten, so
+it is zero, and $p = p'$ and $c = c'$.
+\end{proof}
+
+The second statement is the reason for the term $c$. The eight sums of a position leave their
+multipliers in eight consecutive clocks. One requantizer that accepts one sum per clock serves
+all eight multipliers, and one read of the parameter memory per clock supplies the start values.
+Without the skew the eight sums would be complete in the same clock, and the design would need
+eight requantizers or a queue. \Cref{fig:spacetime} shows the schedule.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=5.4mm, y=5.4mm]
+  \foreach \k in {0,...,23} { \node[lbl] at (\k, 1) {\k}; }
+  \node[lbl, anchor=east] at (-1, 1) {clock};
+  \foreach \c in {0,...,7} {
+    \node[lbl, anchor=east] at (-1, -\c) {multiplier \c};
+    \foreach \k in {0,...,23} {
+      \pgfmathtruncatemacro{\r}{\k-\c}
+      \ifnum\r<0\else
+        \pgfmathtruncatemacro{\t}{mod(\r,10)}
+        \pgfmathtruncatemacro{\p}{div(\r,10)}
+        \ifnum\t=9
+          \node[font=\footnotesize, text=orrerygrey] at (\k, -\c) {$\cdot$};
+        \else
+          \ifnum\t=0
+            \ifnum\p>0 \node[draw=orreryblue, semithick, minimum size=4.6mm, inner sep=0pt] at (\k, -\c) {}; \fi
+          \fi
+          \ifodd\p \node[font=\footnotesize, text=orrerygrey] at (\k, -\c) {\t};
+          \else \node[font=\footnotesize] at (\k, -\c) {\t}; \fi
+        \fi
+      \fi
+    }
+  }
+\end{tikzpicture}
+\caption{The schedule of \cref{eq:spacetime} for the first 24 clocks. An entry is the tap that a
+multiplier computes in a clock, in black for the first and third position and in grey for the
+second. A dot is the clock without an operand. A frame marks a clock in which a multiplier
+hands its finished sum to the requantizer and starts the next one. The frames form a diagonal,
+with one sum per clock.}
+\label{fig:spacetime}
+\end{figure}
+
+The skew has a second effect, which belongs to physical design. A pixel that is sent to eight
+multipliers at once is a net with eight destinations spread over the chip. A pixel that is
+passed along is eight nets with one destination each, between neighbours.
+
+\section{One layer, two dataflows}\label{sec:two-ways}
+
+The convolutional design contains both engines, so the same layer can be run on either. The
+convolution of the network of \cref{ch:convolution} was run on the convolution engine, and one of
+its windows was run on the fully connected engine as a layer with nine inputs and eight outputs,
+which is the method of \cref{sec:im2col}. \Cref{tab:two-ways} gives the result.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l r r}
+\toprule
+ & Convolution engine & Fully connected engine \\
+\midrule
+Engine clocks for one window          & 10 & \ImcolPatchClocks \\
+Engine clocks for the layer           & \num{\ImcolConvClocks} & \num{\ImcolLayerClocks} \\
+Rows read from the weight memory      & \ImcolRowsConv & \num{\ImcolRowsMatvec} \\
+Bytes copied before the layer starts  & 0 & \num{\ImcolCopyBytes} \\
+\bottomrule
+\end{tabular}
+\caption{The convolution layer of the network computed in two ways on the same chip, measured
+with the chip's counters on \BoardDate. The second column is one window measured and multiplied
+by the \ImcolPositions{} positions, because the copy of all windows does not fit in the
+\num{2048}-byte activation buffers.}
+\label{tab:two-ways}
+\end{table}
+
+The fully connected engine needs \ImcolRatio{} times the clocks. The reason is its fixed cost.
+One window is a group with $n = 9$, and by \cref{eq:matvec-clocks} it takes $9 + 19 + 4 = 32$
+clocks, of which nine carry products. The utilisation is \ImcolPatchUtil\,\%.
+
+The factor of \ImcolRatio{} is therefore a property of two schedules. It does not measure what
+the reuse of weights saves. That saving is in the other two rows of the table. The convolution
+engine reads nine rows of weights where the other method reads \num{\ImcolRowsMatvec}, and it
+needs no copy of the image. On this chip a read of the weight memory costs no extra clock, so
+these savings appear as memory traffic and as energy.
+
+The comparison also runs the other way. The convolution engine cannot compute a fully connected
+layer with \MlpInputs{} inputs, because each of its multipliers holds only nine weights. Each
+engine is the better one for the kind of layer it was built for, and a chip that runs both kinds
+of layers carries both controllers on one set of multipliers.
+
+\section{Four designs between time and space}\label{sec:time-space}
+
+The four designs spread the same kind of computation over time and space in different
+proportions. \Cref{tab:time-space} places them.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l r r r}
+\toprule
+Design & Products per image & Clocks per image & Products per clock \\
+\midrule
+\code{npu}, one image per run    & \num{\NpuProducts} & \num{\NpuClocks} & \NpuProductsPerClock \\
+\code{npu_cnn}                   & \num{\CnnProducts} & \num{\CnnClocks} & \CnnProductsPerClock \\
+\code{npu_bnn}                   & \num{\BnnProducts} & \num{\BnnClocks} & \BnnProductsPerClock \\
+\bottomrule
+\end{tabular}
+\caption{Products per clock, from the networks' shapes and the clocks measured on the board.
+A product of the binary design is one XNOR.}
+\label{tab:time-space}
+\end{table}
+
+The two INT8 designs compute close to eight products per clock, the number of multipliers. The
+binary design computes close to 64 per clock, the width of a row of the weight memory. All three
+are limited by the same quantity, the 64 bits that the weight memory delivers per clock.
+
+The INT8 design has a second mode in which each multiplier block works as two $8 \times 8$
+multipliers on two images that share every weight (\cref{ch:pe}). One pass over the weights then
+serves two images, and an image takes \num{\NpuDualClocks} clocks in place of \num{\NpuClocks}.
+
+The table network has no row in \cref{tab:time-space}. It has no products and reads no memory.
+Every neuron has its own logic cell, and the layers follow each other in consecutive clocks.
+An image takes \LutClocks{} clocks, and a new image could enter in every clock. The network is
+the extreme case in space. It is limited by the number of cells and wires on the chip
+(\cref{ch:routing}), where the other three designs are limited by time.
+
+\section*{Exercises}
+
+\begin{exercise}
+In the mode with two images per run the hand-off phase of a group takes 16 clocks, because 16
+sums go through the one requantizer. Give the clocks per group and the utilisation as functions
+of $n$. Count a clock in which the multipliers work on two images as one clock with operands.
+Then compute the engine clocks for a pair of images with the perceptron's program, which ends
+with two searches of 12 clocks each, and compare the result with the measured figure of
+\num{\NpuDualEngClocks} engine clocks per image.
+\end{exercise}
+
+\begin{exercise}
+Find the smallest number of inputs $n$ for which the fully connected engine reaches the
+utilisation of the convolution engine, 90\,\%.
+\end{exercise}
+
+\begin{exercise}
+Suppose the requantizer accepted one sum every two clocks. The skew between neighbouring
+multipliers would then be two clocks, $T = 10p + t + 2c$. Show that the hand-off clocks of
+\cref{prop:skew} are no longer all distinct with a period of ten clocks, and find the smallest
+period for which they are.
+\end{exercise}
+
+\begin{exercise}
+A convolution with 16 output channels has to run on the eight multipliers. Propose a schedule
+and give its assignments $S$ and $T$ in the form of \cref{eq:spacetime}. State how many times the
+pixels are read and how the weights of the two halves are kept apart.
+\end{exercise}
+
+\begin{exercise}
+The sequencer adds clocks to every instruction of a program: 16 for a layer, 14 for the search
+for the largest output and 14 for the instruction that ends the program (\cref{ch:sequencer}).
+Using the engine clocks of \cref{sec:util}, compute the clocks per image of the perceptron and of
+the convolutional network and compare them with the measured \num{\NpuClocks} and
+\num{\CnnClocks}.
+\end{exercise}
+
+\begin{exercise}
+A third dataflow keeps the inputs in place. Each of eight multipliers holds one input value,
+and in each clock the eight products for one output are formed and added by a tree of adders.
+State what has to be read from the weight memory in each clock, how many outputs per clock this
+design produces for a layer with eight inputs, and why it suits the first layer of the
+perceptron poorly.
+\end{exercise}

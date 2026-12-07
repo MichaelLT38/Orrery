@@ -1,0 +1,218 @@
+\chapter{Convolution in integers}\label{ch:convolution}
+
+A convolution layer applies the same small set of weights at every position of an image. After
+this chapter you can write such a layer as a set of dot products, count how often each weight is
+used, bound its accumulators, and show why the hardware may pool its outputs after they have
+been reduced to eight bits. The convolution engine of \cref{ch:conv} implements the layer as it
+is written here.
+
+\section{The layer}\label{sec:conv-layer}
+
+The input is an image $x$ with $H$ rows and $W$ columns and one value per pixel. The layer has $C$
+output channels. Channel $c$ has nine weights $W_c[d_y][d_x]$ with $d_y, d_x \in \{0, 1, 2\}$ and a
+bias $b_c$. Its output at row $y$ and column $x$ is
+\begin{equation}\label{eq:conv}
+  a_c[y][x] = b_c + \sum_{d_y=0}^{2} \sum_{d_x=0}^{2} W_c[d_y][d_x]\; x[y + d_y][x + d_x],
+  \qquad 0 \le y < H - 2, \quad 0 \le x < W - 2 .
+\end{equation}
+The nine pixels that enter one output form a $3 \times 3$ window whose top-left corner is at
+$(y, x)$. The window stays inside the image, so the output has $H - 2$ rows and $W - 2$ columns.
+For a $28 \times 28$ image and $C = \CnnChannels$ the output is $26 \times 26 \times \CnnChannels$,
+which is \num{5408} values.
+
+The nine positions of the window are called taps and are numbered $t = 3 d_y + d_x$, from 0 at
+the top left to 8 at the bottom right. With the weights and the window written as vectors of
+nine elements, \cref{eq:conv} is a dot product,
+\begin{equation}\label{eq:conv-dot}
+  a_c[y][x] = b_c + \sum_{t=0}^{8} w_{c,t}\; u_t, \qquad u_t = x[y + \floor{t/3}][x + (t \bmod 3)] .
+\end{equation}
+All $C$ channels at one position use the same nine pixels $u_0, \dots, u_8$.
+
+\section{Counting}\label{sec:conv-count}
+
+\Cref{eq:conv-dot} is evaluated at $(H - 2)(W - 2)$ positions for $C$ channels with nine products
+each. \Cref{tab:conv-count} compares the convolution of this book with the first layer of the
+perceptron of \cref{ch:integer}.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l r r r}
+\toprule
+Layer & Products & Weights & Uses of each weight \\
+\midrule
+Convolution, $28 \times 28$ to $26 \times 26 \times \CnnChannels$ & \num{48672} & \num{\CnnConvWeights} & 676 \\
+Fully connected, \CnnPooled{} to 10       & \num{\CnnFcWeights} & \num{\CnnFcWeights} & 1 \\
+Fully connected, \MlpInputs{} to \MlpHidden & \num{50176} & \num{50176} & 1 \\
+\bottomrule
+\end{tabular}
+\caption{Products and weights per image. The second row is the layer that follows the
+convolution, and the third is the first layer of the perceptron. The product count of the
+convolution is positions times channels times taps.}
+\label{tab:conv-count}
+\end{table}
+
+The convolution and the first layer of the perceptron do about the same number of multiplications.
+They differ in what is reused. In a fully connected layer every weight is used once per image and
+every input is used once per output. In the convolution each of the \CnnConvWeights{} weights is
+used at all 676 positions, and each pixel away from the border is used in nine windows.
+
+This difference decides how the hardware is arranged. A fully connected layer has to fetch a new
+weight for every product, so its weights stream out of a large memory. A convolution can keep its
+few weights next to the multipliers for the whole layer and move the pixels instead.
+\Cref{ch:dataflow} develops the two arrangements and measures them.
+
+\section{The layer in integers}\label{sec:conv-int}
+
+The conversion to integers follows \cref{ch:integer} without change. A pixel $p$ becomes
+$x_q = \floor{p/2}$ with scale $S_x = 2/255$. The weights of all channels share one scale
+$S_w = \max \abs{W} / 127$. The bias of channel $c$ becomes $b_{q,c} = \operatorname{round}(b_c / (S_w S_x))$,
+and the accumulator start value is $a_{0,c} = b_{q,c} + 2^{s-1}$. For each position and channel
+the hardware computes
+\begin{equation}\label{eq:conv-int}
+  \acc = a_{0,c} + \sum_{t=0}^{8} w_{q,c,t}\; u_{q,t}, \qquad
+  y = \max\bigl(\sat(\floor{\acc / 2^s}),\, 0\bigr).
+\end{equation}
+
+The shift $s$ is chosen as in \cref{eq:shift}. The layer ends in a ReLU, so only positive sums
+reach the next layer, and $A$ is taken as the largest positive sum over a calibration set of
+\num{2000} training images. The exporter finds $s = \CnnShiftOne$ for the convolution and
+$s = \CnnShiftTwo$ for the fully connected layer that follows it.
+
+\section{Pooling}\label{sec:pool}
+
+The network reduces the $26 \times 26$ outputs of each channel to $13 \times 13$ by max-pooling.
+The output image is divided into blocks of $2 \times 2$ positions, and each block is replaced by
+its largest value:
+\begin{equation}\label{eq:pool}
+  z_c[p_y][p_x] = \max\bigl\{\, y_c[2 p_y + i][2 p_x + j] \;:\; i, j \in \{0, 1\} \bigr\} .
+\end{equation}
+After pooling the layer has $13 \times 13 \times \CnnChannels = \CnnPooled$ outputs.
+
+A network description usually applies the activation function to the sums and then pools. The
+hardware has a choice that the description hides. It can pool the wide sums and requantize one
+value per block, or requantize every sum and pool the 8-bit results. The second order needs four
+times as many requantizations. The first order needs a buffer of wide sums. The following
+proposition shows that both give the same output.
+
+\begin{proposition}\label{prop:pool}
+Let $f$ be a nondecreasing function on the integers. Then $\max(f(u), f(v)) = f(\max(u, v))$ for
+all integers $u$ and $v$.
+\end{proposition}
+\begin{proof}
+Assume $u \le v$. Then $f(u) \le f(v)$ because $f$ is nondecreasing, so the left side is $f(v)$.
+The right side is $f(v)$ because $\max(u, v) = v$.
+\end{proof}
+
+The requantization $r(a) = \max(\sat(\floor{a / 2^s}), 0)$ is nondecreasing. Division by a positive
+number, the floor, the clamp to $[-128, 127]$ and the maximum with zero are each nondecreasing,
+and so is their composition. By induction over the four values of a block,
+\[
+  \max_{i,j}\; r\bigl(\acc_c[2 p_y + i][2 p_x + j]\bigr) = r\Bigl(\max_{i,j}\; \acc_c[2 p_y + i][2 p_x + j]\Bigr).
+\]
+
+\begin{designrule}
+The convolution engine requantizes every sum and pools the 8-bit results. Pooling needs the
+running maximum of the upper row of each block while the lower row is computed, which is one
+value per pooled column and channel. With 8-bit values the buffer for a pooled row of 16 columns
+and \CnnChannels{} channels is \num{1024} bits and fits in a quarter of one block memory
+(\code{u_prow} in \code{rtl/npu/conv_unit.sv}). The requantizer is shared with the fully connected
+engine, so its four-fold use costs clocks that the convolution has to spend anyway and no cells.
+\end{designrule}
+
+The proposition also explains the limit of this freedom. Average pooling replaces the maximum by
+a mean, and a mean does not commute with the floor or with the clamp (\cref{ex:avgpool}).
+
+\section{Accumulator width}\label{sec:conv-width}
+
+\Cref{prop:width} applies to every dot product, so it applies to \cref{eq:conv-int} with $N = 9$.
+The inputs are pixels halved, so $X = 127$. From the shape alone the magnitude is at most
+$9 \cdot 127 \cdot 127 = \num{145161}$, which needs 19 bits. From the exported weights the bound
+is \num{\CnnBoundConv}, which needs \CnnBoundConvBits{} bits.
+
+The fully connected layer after the pooling has \CnnPooled{} inputs, more than the first layer of
+the perceptron, and it sets the width of the model. Its inputs are outputs of a ReLU, so
+$X = 127$ again. \Cref{tab:conv-width} gives the figures.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l r r r r}
+\toprule
+ & \multicolumn{2}{c}{Convolution (9 inputs)} & \multicolumn{2}{c}{Fully connected (\CnnPooled{} inputs)} \\
+ & magnitude & bits & magnitude & bits \\
+\midrule
+From the shape of the layer & \num{145161} & 19 & \num{\CnnBlindFc} & \CnnBlindFcBits \\
+From the exported weights   & \num{\CnnBoundConv} & \CnnBoundConvBits & \num{\CnnBoundFc} & \CnnBoundFcBits \\
+\bottomrule
+\end{tabular}
+\caption{Accumulator magnitude and width for the two layers of the convolutional network,
+by \cref{eq:bound}. Generated by \texttt{tools/model\_facts.lua} from the exported model.}
+\label{tab:conv-width}
+\end{table}
+
+The model needs \CnnAccBits{} bits. The exporter writes this number into the model's manifest, and
+the PC compares it with the width that the chip reports before it loads the model. The design
+that runs this network uses the 32-bit accumulators inside the multiplier blocks
+(\cref{ch:pe}).
+
+\section{A convolution as a matrix product}\label{sec:im2col}
+
+A matrix engine can compute a convolution if the windows are copied out first. Let $P$ be the
+matrix with one row per output position and nine columns, where row $k$ holds the nine pixels
+$u_0, \dots, u_8$ of window $k$. Then \cref{eq:conv-dot} for all positions and channels is the
+matrix product $P\, W^{\mathsf T}$ plus the bias, where $W$ is the $C \times 9$ matrix of the weights.
+The copy is known as im2col.
+
+For this network $P$ has 676 rows of 9 bytes, \num{6084} bytes in all, which is 7.8 times the
+image. Each row is then a fully connected layer with nine inputs and \CnnChannels{} outputs. The
+method needs no hardware beyond the fully connected engine. \Cref{ch:dataflow} measures what it
+costs in clocks and in memory reads on this chip.
+
+\section{The network of this book}
+
+The convolutional network is \cref{eq:conv-int} with $C = \CnnChannels$ on the $28 \times 28$ image,
+the pooling of \cref{eq:pool}, and one fully connected layer from the \CnnPooled{} pooled values
+to the ten classes. It has \num{\CnnWeights} weights, about a quarter of the perceptron's
+\num{\NpuWeights}, and computes \num{\CnnMacs} products per image where the perceptron computes
+\num{\MlpMacs}. The floating-point model classifies \CnnFloatAcc\,\% of the test images correctly
+and the integer model \CnnIntAcc\,\%.
+
+\section*{Exercises}
+
+\begin{exercise}
+A convolution has a $K \times K$ window, moves in steps of $s$ positions, and its input is first
+surrounded by $p$ rows and columns of zeros. Give the number of output rows as a function of $H$,
+$K$, $s$ and $p$. Then give the number of products per image for $C_{\mathrm{in}}$ input channels
+and $C$ output channels.
+\end{exercise}
+
+\begin{exercise}\label{ex:avgpool}
+Average pooling replaces \cref{eq:pool} by $\floor{(y_1 + y_2 + y_3 + y_4 + 2) / 4}$. Give four sums
+and a shift for which requantizing first and averaging first produce different results. State
+which of the two orders loses less information, and what it costs in the row buffer.
+\end{exercise}
+
+\begin{exercise}
+Suppose the hardware pooled the sums before requantizing them. Using \cref{tab:conv-width},
+compute the size in bits of the row buffer for 13 pooled columns and \CnnChannels{} channels, and
+compare it with the buffer of the design rule in \cref{sec:pool}.
+\end{exercise}
+
+\begin{exercise}
+Extend \cref{prop:width} to a convolution with $C_{\mathrm{in}}$ input channels and a $K \times K$
+window whose inputs lie in $[-128, 127]$. Give the width from the shape alone as a function of
+$C_{\mathrm{in}}$ and $K$. For $K = 3$, find the largest $C_{\mathrm{in}}$ for which 24 bits are
+guaranteed to be enough.
+\end{exercise}
+
+\begin{exercise}
+Zero padding surrounds the image with zeros so that the output has as many rows and columns as
+the input. Show that the accumulator bound of \cref{eq:bound} does not change. Then explain why
+a window at a corner of the padded image can never come close to the bound.
+\end{exercise}
+
+\begin{exercise}
+The ReLU and the pooling can also be exchanged, because $\max(\cdot, 0)$ is nondecreasing. A
+hardware designer proposes to apply the ReLU after the pooling to save comparisons. Count the
+comparisons with zero per image in both orders for this network, and say what a comparison with
+zero costs in a design whose values are in two's complement.
+\end{exercise}

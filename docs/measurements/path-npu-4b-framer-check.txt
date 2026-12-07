@@ -1,0 +1,134 @@
+Worst setup path of `npu` after step 4b (commit ec6525b, placement seed 1, slow corner, 100 C).
+Copied without change from build/npu/impl_1/npu_impl_1.twr, the timing report written by Radiant.
+The path is the access check of the link framer: from a region bit of the address, through the
+lookup of the region's size and an 18-bit compare, to the error code. Phase 5 dissects it.
+
+
+ ++++Path 1  ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+Path Begin       : u_core/u_link/u_framer/mem_addr_fast_Z[17].ff_inst/Q  (SLICE_R22C10B)
+Path End         : u_core/u_link/u_framer/err_Z[1].ff_inst/D  (SLICE_R21C12B)
+Source Clock     : clk24 (R)
+Destination Clock: clk24 (R)
+Logic Level      : 22
+Delay Ratio      : 73.9% (route), 26.1% (logic)
+Clock Skew       : 0.000 ns
+Setup Constraint : 37.879 ns
+Path Slack       : 5.717 ns  (Passed)
+
+
+Source Clock Path
+Name                                      Cell/Site Name     Delay Name           Incr      Arrival/Required Time  Fanout
+----------------------------------------  -----------------  -------------------  --------  ---------------------  ------
+u_osc.osc_inst/CLKHF                      HFOSC_HFOSC_R1C32  CLOCK LATENCY           0.000                  0.000  1066
+u_core/u_link/u_phy/clk                                      NET DELAY               5.499                  5.499  1066
+{u_core/u_link/u_framer/mem_addr_fast_Z[18].ff_inst/CK   u_core/u_link/u_framer/mem_addr_fast_Z[17].ff_inst/CK}
+                                                             CLOCK PIN               0.000                  5.499  1
+
+
+Data Path
+Name                                      Cell/Site Name     Delay Name           Incr      Arrival/Required Time  Fanout
+----------------------------------------  -----------------  -------------------  --------  ---------------------  ------
+u_core/u_link/u_framer/mem_addr_fast_Z[17].ff_inst/CK->u_core/u_link/u_framer/mem_addr_fast_Z[17].ff_inst/Q
+                                          SLICE_R22C10B      CLK_TO_Q1_DELAY         1.388                  6.887  1
+u_core/u_link/u_framer/mem_addr_fast[17]                     NET DELAY               3.542                 10.429  1
+u_core/u_link/u_framer/mem_addr_fast_RNI1FQM8[17]/A->u_core/u_link/u_framer/mem_addr_fast_RNI1FQM8[17]/Z
+                                          SLICE_R21C7A       D0_TO_F0_DELAY          0.449                 10.878  19
+u_core/u_link/u_framer/N_529                                 NET DELAY               3.622                 14.500  19
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_3_c_0_RNO_cZ/B->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_3_c_0_RNO_cZ/Z
+                                          SLICE_R24C5C       C0_TO_F0_DELAY          0.449                 14.949  1
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_3_c_0_RNO
+                                                             NET DELAY               3.027                 17.976  1
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_3_c_0.fa22_inst/C0->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_3_c_0.fa22_inst/CO0
+                                          SLICE_R23C4C       C0_TO_COUT0_DELAY       0.343                 18.319  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_3_c_0.CO0
+                                                             NET DELAY               0.000                 18.319  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_3_c_0.fa22_inst/CI1->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_3_c_0.fa22_inst/CO1
+                                          SLICE_R23C4C       CIN1_TO_COUT1_DELAY     0.277                 18.596  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_4
+                                                             NET DELAY               0.000                 18.596  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_5_c_0.fa22_inst/CI0->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_5_c_0.fa22_inst/CO0
+                                          SLICE_R23C4D       CIN0_TO_COUT0_DELAY     0.277                 18.873  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_5_c_0.CO0
+                                                             NET DELAY               0.000                 18.873  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_5_c_0.fa22_inst/CI1->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_5_c_0.fa22_inst/CO1
+                                          SLICE_R23C4D       CIN1_TO_COUT1_DELAY     0.277                 19.150  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_6
+                                                             NET DELAY               0.555                 19.705  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_7_c_0.fa22_inst/CI0->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_7_c_0.fa22_inst/CO0
+                                          SLICE_R23C5A       CIN0_TO_COUT0_DELAY     0.277                 19.982  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_7_c_0.CO0
+                                                             NET DELAY               0.000                 19.982  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_7_c_0.fa22_inst/CI1->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_7_c_0.fa22_inst/CO1
+                                          SLICE_R23C5A       CIN1_TO_COUT1_DELAY     0.277                 20.259  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_8
+                                                             NET DELAY               0.000                 20.259  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_9_c_0.fa22_inst/CI0->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_9_c_0.fa22_inst/CO0
+                                          SLICE_R23C5B       CIN0_TO_COUT0_DELAY     0.277                 20.536  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_9_c_0.CO0
+                                                             NET DELAY               0.000                 20.536  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_9_c_0.fa22_inst/CI1->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_9_c_0.fa22_inst/CO1
+                                          SLICE_R23C5B       CIN1_TO_COUT1_DELAY     0.277                 20.813  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_10
+                                                             NET DELAY               0.000                 20.813  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_11_c_0.fa22_inst/CI0->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_11_c_0.fa22_inst/CO0
+                                          SLICE_R23C5C       CIN0_TO_COUT0_DELAY     0.277                 21.090  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_11_c_0.CO0
+                                                             NET DELAY               0.000                 21.090  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_11_c_0.fa22_inst/CI1->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_11_c_0.fa22_inst/CO1
+                                          SLICE_R23C5C       CIN1_TO_COUT1_DELAY     0.277                 21.367  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_12
+                                                             NET DELAY               0.000                 21.367  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_13_c_0.fa22_inst/CI0->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_13_c_0.fa22_inst/CO0
+                                          SLICE_R23C5D       CIN0_TO_COUT0_DELAY     0.277                 21.644  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_13_c_0.CO0
+                                                             NET DELAY               0.000                 21.644  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_13_c_0.fa22_inst/CI1->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_13_c_0.fa22_inst/CO1
+                                          SLICE_R23C5D       CIN1_TO_COUT1_DELAY     0.277                 21.921  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_14
+                                                             NET DELAY               0.555                 22.476  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_15_c_0.fa22_inst/CI0->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_15_c_0.fa22_inst/CO0
+                                          SLICE_R23C6A       CIN0_TO_COUT0_DELAY     0.277                 22.753  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_15_c_0.CO0
+                                                             NET DELAY               0.000                 22.753  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_15_c_0.fa22_inst/CI1->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_15_c_0.fa22_inst/CO1
+                                          SLICE_R23C6A       CIN1_TO_COUT1_DELAY     0.277                 23.030  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_16
+                                                             NET DELAY               0.000                 23.030  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_17_c_0.fa22_inst/CI0->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_17_c_0.fa22_inst/CO0
+                                          SLICE_R23C6B       CIN0_TO_COUT0_DELAY     0.277                 23.307  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_17_c_0.CO0
+                                                             NET DELAY               0.661                 23.968  2
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_17_c_0.fa22_inst/D1->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_17_c_0.fa22_inst/S1
+                                          SLICE_R23C6B       D1_TO_F1_DELAY          0.449                 24.417  1
+u_core/u_link/u_framer/un1_REGIONS_pmux_1_0_i_0_3_1
+                                                             NET DELAY               3.675                 28.092  1
+u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_17_c_0_RNI1KUKC9/D->u_core/u_link/u_framer/un1_REGIONS_LIVE_dec_1_cry_17_c_0_RNI1KUKC9/Z
+                                          SLICE_R21C7B       B0_TO_F0_DELAY          0.449                 28.541  2
+u_core/u_link/u_framer/un1_REGIONS_pmux_1_0_i_0_3
+                                                             NET DELAY               4.336                 32.877  2
+u_core/u_link/u_framer/pend_RNIVGP3CP/C->u_core/u_link/u_framer/pend_RNIVGP3CP/Z
+                                          SLICE_R18C11D      A1_TO_F1_DELAY          0.449                 33.326  2
+u_core/u_link/u_framer/N_676                                 NET DELAY               3.661                 36.987  2
+u_core/u_link/u_framer/err_RNO[1]/A->u_core/u_link/u_framer/err_RNO[1]/Z
+                                          SLICE_R21C12B      A0_TO_F0_DELAY          0.476                 37.463  1
+u_core/u_link/u_framer/err_0                                 NET DELAY               0.000                 37.463  1
+u_core/u_link/u_framer/err_Z[1].ff_inst/D
+                                                             ENDPOINT                0.000                 37.463  1
+
+
+Destination Clock Path
+Name                                      Cell/Site Name     Delay Name           Incr      Arrival/Required Time  Fanout
+----------------------------------------  -----------------  -------------------  --------  ---------------------  ------
+                                                             CONSTRAINT              0.000                 37.879  1
+u_osc.osc_inst/CLKHF                      HFOSC_HFOSC_R1C32  CLOCK LATENCY           0.000                 37.879  1066
+u_core/u_link/u_phy/clk                                      NET DELAY               5.499                 43.378  1066
+{u_core/u_link/u_framer/err_Z[1].ff_inst/CK   u_core/u_link/u_framer/err_Z[0].ff_inst/CK}
+                                                             CLOCK PIN               0.000                 43.378  1
+                                                             Uncertainty          -(0.000)                 43.378
+                                                             Setup time           -(0.198)                 43.180
+----------------------------------------  -----------------  -------------------  --------  ---------------------  ------
+Required Time                                                                                              43.180
+Arrival Time                                                                                            -(37.463)
+----------------------------------------  -----------------  -------------------  --------  ---------------------  ------
+Path Slack  (Passed)                                                                                        5.717

@@ -1,0 +1,198 @@
+\chapter{Placement as a random experiment}\label{ch:seeds}
+
+The clock frequency that a build reports depends on where the placer put the cells, and the
+placer starts from an arbitrary arrangement. After this chapter you can treat the frequency of a
+design as a random variable, say how far a design is from its timing requirement in a way that
+one build cannot show, decide whether a change to the sources made a design faster, and estimate
+how many builds such a decision needs.
+
+\section{Seeds}\label{sec:seeds}
+
+Placement is a search. The placer starts from an initial arrangement of the cells and improves
+it step by step, guided by the clock constraint. The result depends on the start. The tool
+offers a numbered choice of starting points, called placement seeds, and a build uses seed 1
+unless told otherwise.
+
+A seed sweep places and routes the same mapped netlist once per seed. Nothing else differs
+between the runs. \Cref{tab:seeds} gives the result of eight seeds for each design.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-seeds}
+\caption{Fmax in megahertz over eight placement seeds of each design. The last two columns count
+the seeds whose Fmax lies below each of the two clock targets.}
+\label{tab:seeds}
+\end{table}
+
+The single values, in ascending order, are these.
+
+\begin{center}
+\begin{tabular}{l p{0.72\textwidth}}
+\code{npu}     & \NpuSeedList \\
+\code{npu_cnn} & \CnnSeedList \\
+\code{npu_bnn} & \BnnSeedList \\
+\code{lutnet}  & \LutSeedList \\
+\end{tabular}
+\end{center}
+
+For \code{npu} the slowest and the fastest of eight builds of the same netlist are
+\NpuFmaxMin{} and \NpuFmaxMax~MHz. A single build could have reported either.
+
+\section{A design has a distribution}\label{sec:seed-dist}
+
+Treat the Fmax of a build as a sample of a random variable. A sweep of $n$ seeds with the values
+$f_1, \dots, f_n$ estimates its mean and its standard deviation,
+\begin{equation}\label{eq:mean-std}
+  \bar f = \frac{1}{n} \sum_{k=1}^{n} f_k, \qquad
+  s = \sqrt{\frac{1}{n - 1} \sum_{k=1}^{n} (f_k - \bar f)^2} .
+\end{equation}
+For \code{npu} these are \NpuFmaxMean{} and \NpuFmaxStd~MHz.
+
+\paragraph{Distance from the requirement.} The requirement is 26.4~MHz. The useful statement
+about a design is how many standard deviations its mean lies above that figure. For \code{npu} it
+is \NpuSigmaTarget, for \code{npu_cnn} \CnnSigmaTarget, for \code{npu_bnn} \BnnSigmaTarget{} and for
+\code{lutnet} \LutSigmaTarget. A build of any of the four that fails the constraint would be a
+rare event, and a change to the sources that leaves these distances intact will not cause one.
+
+Against 28.8~MHz the table network stands differently. Its mean lies \LutSigmaFast{} standard
+deviations above that figure, and \cref{tab:seeds} shows seeds below it. One build of this design
+passes that target or fails it by chance.
+
+\paragraph{What one build tells.} One build is one sample. Its distance from the mean is of the
+order of $s$, about a megahertz for the designs with a program. A report that a design ``runs at
+35~MHz'' on the strength of one build carries an uncertainty of that size, and it should say so.
+
+\section{Deciding whether a change helped}\label{sec:welch}
+
+Suppose the sources are changed and the next build reports a higher Fmax. The change may have
+helped, or the new netlist may have met a favourable placement. The question is answered by a
+sweep of each version and a comparison of the two means.
+
+Let the first version have mean $\bar f_1$ and standard deviation $s_1$ over $n_1$ seeds, and the
+second $\bar f_2$, $s_2$ and $n_2$. The standard error of the difference of the means is
+\begin{equation}\label{eq:se}
+  \mathrm{SE} = \sqrt{\frac{s_1^2}{n_1} + \frac{s_2^2}{n_2}},
+\end{equation}
+and Welch's statistic~\cite{welch1947} is the difference in units of that error,
+\begin{equation}\label{eq:welch}
+  t = \frac{\bar f_2 - \bar f_1}{\mathrm{SE}} .
+\end{equation}
+If the two versions had the same distribution, $t$ would be near zero, and with eight seeds on
+each side a value of $\abs{t}$ above about 2.1 would occur in one comparison of twenty. A larger
+$\abs{t}$ is taken as evidence that the versions differ.
+
+\paragraph{An example from this project.} The access check of the link was rewritten to shorten
+its slowest path (\cref{sec:access}). All three designs with a program contain the link.
+\Cref{tab:seeds-compare} shows a sweep of each before and after.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-seeds-compare}
+\caption{One change to the link, measured by sweeps of eight seeds before and after. Means,
+standard deviations, differences and standard errors are in megahertz.}
+\label{tab:seeds-compare}
+\end{table}
+
+For \code{npu} and \code{npu_cnn} the mean rose by more than four standard errors. The change
+made these designs faster. For \code{npu_bnn} the mean rose by \BnnCmpDiff~MHz with a statistic
+of \BnnCmpT, which is inside what the choice of seed explains. In that design the slowest paths
+were elsewhere, in the binary engine, and shortening a path of the link did not move them. The
+same source change is a measured improvement in two designs and no measurable change in the
+third.
+
+\paragraph{A second example, and a caution.} Later the engines were given additional tests of
+their operands (\cref{sec:cv-limits}). In the binary engine the addition was one comparison of two
+bits, in a part of the logic that is not near its slowest path. \Cref{tab:seeds-checks} shows the
+sweeps before and after.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-seeds-checks}
+\caption{The operand tests that were added to the engines, measured in the same way.}
+\label{tab:seeds-checks}
+\end{table}
+
+The mean of \code{npu_bnn} fell by more than two standard errors after a change of two gates.
+The statistic is right that the two netlists differ. It cannot say that the two gates are the
+cause. A sweep varies the placement of one netlist, and a change to the sources produces
+another netlist, in which the synthesis tool has made many of its choices anew
+(\cref{sec:flow-noise}). The difference between two sweeps contains the effect of the change and
+the effect of that reshuffling, and one comparison cannot separate them. A claim that a change
+made a design faster or slower is safest when the change removes or creates the slowest path
+itself, as in the first example, and when the difference is several standard errors.
+
+\section{How many seeds}\label{sec:how-many}
+
+The mean of $n$ seeds has the standard error $s / \sqrt{n}$. For $s = 1.2$~MHz and $n = 8$ that
+is 0.42~MHz.
+
+A difference $\Delta$ between two versions is detected when it exceeds about 2.1 standard errors
+of the difference. With the same $s$ and $n$ on both sides, \cref{eq:se} gives
+$\mathrm{SE} = s \sqrt{2/n}$, and the condition $\Delta > 2.1\, s \sqrt{2/n}$ becomes
+\begin{equation}\label{eq:seeds-needed}
+  n > 2 \left( \frac{2.1\, s}{\Delta} \right)^2 .
+\end{equation}
+Eight seeds per version detect a difference of about 1.3~MHz. A difference of half a megahertz
+needs about fifty.
+
+The cost of a seed is one run of place and route, two to five minutes for these designs, on one
+processor core. The sweeps of this project run eight seeds at a time.
+
+\section{The limits of picking a seed}\label{sec:seed-shopping}
+
+The build tool can be told to try several seeds and to keep the best result. A design that meets
+its timing only in a seed that was picked this way is fragile. The next change to the sources
+produces a new netlist, for which the favourable seed is a different one or does not exist.
+
+\begin{buildlesson}
+The first form of the table network was built with ten placement passes, of which the best was
+kept, because most seeds left connections unrouted. A build took 55 minutes. A change that
+touched only the timer of the status light then produced a netlist for which the two seeds that
+had worked before failed and a third one worked. The design was repaired by changing what made
+it hard to route (\cref{ch:routing}), after which all eight seeds route and a build takes six
+minutes.
+\end{buildlesson}
+
+A sweep is a measuring instrument. It says where a design stands and whether a change moved it.
+When the distance from the requirement is too small, the design has to change.
+
+\section*{Exercises}
+
+\begin{exercise}
+Compute the mean and the standard deviation of the eight values of \code{npu_cnn} listed in
+\cref{sec:seeds} and compare with \cref{tab:seeds}. Then compute how many standard deviations the
+mean lies above 28.8~MHz.
+\end{exercise}
+
+\begin{exercise}
+Assume that the Fmax of the table network is normally distributed with the mean and the standard
+deviation of \cref{tab:seeds}. Estimate the probability that one build falls below 28.8~MHz, and
+compare with the count in the table. Say what the comparison can and cannot show with eight
+samples.
+\end{exercise}
+
+\begin{exercise}
+Recompute the standard error and Welch's statistic for \code{npu_bnn} from the means, standard
+deviations and counts in \cref{tab:seeds-compare}.
+\end{exercise}
+
+\begin{exercise}
+A change is expected to raise the mean Fmax by 0.8~MHz. The standard deviation of both versions
+is 1.5~MHz. Use \cref{eq:seeds-needed} to find the number of seeds per version that makes the
+change detectable, and the processor time that the two sweeps cost at four minutes per seed.
+\end{exercise}
+
+\begin{exercise}
+The statistic of \cref{eq:welch} was computed for a change that turned out to raise the mean by
+0.3~MHz with $t = 0.5$. A colleague concludes that the change does not affect timing. State
+what the measurement does show, and give the smallest effect that the sweep could have detected.
+\end{exercise}
+
+\begin{exercise}
+The area of a design also varies between builds (\cref{sec:flow-noise}), but a seed sweep does
+not show it, because every seed places the same netlist. Propose an experiment that measures the
+variation of the cell count of one module, and say which step of the build it has to repeat.
+\end{exercise}

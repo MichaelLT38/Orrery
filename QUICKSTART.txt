@@ -1,0 +1,50 @@
+Orrery quick start
+==================
+
+Orrery is four small neural-network accelerators for the UPduino 3.0 board. Each of them
+recognises handwritten digits. docs/Orrery_QuickStart.pdf is this text with pictures, and
+docs/Orrery_Manual.pdf explains how the designs work.
+
+You need
+  - a UPduino 3.0 and a USB cable with data wires (a cable that only charges will not work)
+  - a PC with Windows 10 or 11
+  - the player, Orrery-player-2.0.zip. Nothing is installed.
+
+First start
+  1. Unzip the player into any folder.
+  2. Plug in the board. The first time, Windows installs the driver for the board's USB chip by
+     itself. This can take a minute.
+  3. Start Orrery.exe.
+  4. If the board has never been used with Orrery, choose "Set up a new board". The program
+     writes the default design and its model into the flash chip of the board. The light on the
+     board then turns green.
+  5. Draw a digit in the black square. The chip classifies it while you draw.
+
+The window
+  The four buttons on the left write another design to the board: INT8 MLP, Binarized MLP, CNN,
+  LUT network. The four tabs show the board from four sides:
+    Draw      the drawing, what the chip receives, its answer and its scores; the left mouse
+              button draws, the right one erases
+    Inside    a block diagram of the design with the chip's counters
+    Model     what the network has learned, and a check of every layer against the software model
+    Measure   the test images: correct answers, clocks per image, images per second
+  The button at the top right switches between a light and a dark window.
+
+The light on the board
+  after power-up   yellow: loading the model   green: loaded, self test passed
+                   red: a self test failed     blue: no usable model in the flash
+  in use           blue: idle   red (0.4 s): computing   green (0.3 s): a result is ready
+
+If no board answers
+  - Unplug the board, plug it in again, and wait until Windows has installed the driver.
+  - Try another cable.
+  - Close other programs that use the board. Only one program can hold the cable.
+  - If the window reports an unknown design, choose "Set up a new board".
+
+From the repository (LuaJIT 2.1 on the path)
+  luajit host/cli.lua id                  which design is on the board
+  luajit host/cli.lua program npu_cnn     write a design: npu, npu_cnn, npu_bnn, lutnet
+  luajit host/cli.lua run --images 1000   classify test images
+  luajit host/cli.lua board-test          all four designs against the software model
+  love app                                the window (LOVE 11.5)
+  docs/toolflow.md lists every command.

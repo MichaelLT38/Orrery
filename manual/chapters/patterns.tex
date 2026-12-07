@@ -1,0 +1,239 @@
+\chapter{Patterns}\label{ch:patterns}
+
+The modules of this design are written with a small number of recurring patterns. This chapter
+states each pattern, the problem it answers and what it costs, with an excerpt from the sources.
+After it you can read any module of the design, and you can tell which of its lines describe
+hardware, which exist for the synthesis tool and which exist for simulation alone.
+
+\section{Constants and types from a package}\label{sec:pat-pkg}
+
+Every number that two modules have to agree on is defined once, in a package. The package of the
+interface, \code{orrery_pkg}, is generated from the contract (\cref{sec:contract}). The package of
+the engine port, \code{eng_pkg}, is written by hand. A module imports a package and uses its
+names:
+
+\begin{lstlisting}[language=SystemVerilog, numbers=none]
+module seq_unit
+  import orrery_pkg::*;
+  import eng_pkg::*;
+\end{lstlisting}
+
+A register that consists of several fields is a packed structure in the package. A module sets
+the fields by name and assigns the whole structure to a 32-bit word.
+
+\excerpt{pat-caps}
+
+The generator computes the bit positions, and the modules contain none. If a field moves in the
+contract, the structure changes and every module follows at the next build.
+
+\section{A valid bit travels with the data}\label{sec:pat-valid}
+
+A pipeline computes in stages, with a register after each stage. Each stage needs to know
+whether the value in front of it is meaningful and what it belongs to. In this design a stage
+never asks a counter for that. A valid bit and the labels of a value pass through the same
+registers as the value.
+
+\excerpt{pat-pipeline}
+
+In this excerpt of the binary engine, \code{v} marks a valid row, \code{f} and \code{l} mark the
+first and the last row of a neuron, and \code{n} is the number of the neuron. Stage 2 forms the
+XNOR, stage 3 counts ones in four parts of 16 bits, and stage 4 adds the four counts. The flags
+arrive at every stage in the same clock as the data they describe.
+
+The pattern costs a few flip-flops per stage. It removes a class of errors in which a control
+counter and a data pipeline disagree by one clock, and it lets the pipeline run without gaps from
+one neuron to the next, because the stages hold no state about where a neuron begins.
+
+\section{A memory read takes one clock}\label{sec:pat-read}
+
+Every memory of the chip returns its data in the clock after the address. Anything that is
+needed to interpret the data must be delayed by the same clock. The memory system selects
+between the read data of three activation buffers with the buffer number of the previous clock:
+
+\excerpt{pat-readsel}
+
+An engine applies the same rule to its own bookkeeping. If an address is issued in clock $i$, the
+data are captured in clock $i + 1$ and the flag that marks them valid is a copy of the issue flag
+that is one clock old.
+
+\section{State machines with registered outputs}\label{sec:pat-fsm}
+
+Controllers are state machines written in one clocked block. Signals that are high for one
+clock, such as \code{done} and \code{eng_start}, are set to zero at the top of the block and set
+to one in the branch that fires them. A later assignment in the same block wins, so the zero is
+the default and no branch can leave a strobe high by omission.
+
+\excerpt{pat-strobe}
+
+All outputs of such a block are flip-flops. A module that receives them sees them one clock
+after the decision, and no path of logic runs from one controller through another.
+
+The design has one exception. The engine that searches for the largest value begins to work in
+the clock in which it is started and reports that it has finished in the clock of its last
+comparison, to save two clocks per program. Its outputs are logic. A path therefore runs from
+the sequencer's operand register through this engine and through the combining of the responses
+back into the sequencer. \Cref{ch:timing} returns to it.
+
+\section{Options by parameter}\label{sec:pat-generate}
+
+The four bitstreams are one source text. A parameter decides whether a block exists, and a
+generate statement builds it or ties its outputs off.
+
+\excerpt{pat-generate}
+
+The synthesis tool removes the logic that depends on the tied-off outputs. A design without the
+convolution engine therefore pays nothing for the fact that the source can contain one. The
+generate blocks have names, such as \code{g_cv}, and these names appear in the reports of the
+build tools as part of each instance's path.
+
+\section{Primitives by name}\label{sec:pat-primitive}
+
+A synthesis tool can infer a multiplier or a memory from a description of its behaviour. This
+design instantiates the chip's large primitives by name where the exact configuration matters:
+the multiplier blocks, the block RAMs and the single-port RAMs. The weight memory is four
+single-port RAMs side by side:
+
+\excerpt{pat-primitive}
+
+The reasons differ by primitive. The weight memory writes single bytes into 16-bit words, and
+the single-port RAM has a write mask for this that an instance sets directly. A multiplier
+block has more than twenty configuration settings, and \cref{ch:pe} depends on particular ones.
+For the block RAMs, inference produced circuits that the chip does not define, which is the
+subject of \cref{ch:memories}.
+
+Each primitive is instantiated in one small module, and the rest of the design uses that module.
+The memory wrapper \code{ram_dp} is used for every block RAM of the design.
+
+\section{Checks that exist only in simulation}\label{sec:pat-simcheck}
+
+A rule that the hardware cannot enforce can still be checked in every simulation. The text
+between the two comments \code{translate_off} and \code{translate_on} is skipped by the synthesis
+tool. The block RAM wrapper uses it to report a read and a write of the same row in one clock,
+which the chip does not define.
+
+\excerpt{pat-simcheck}
+
+The same wrapper makes a second rule visible. Its read data are meaningful only in the clock
+after a read. In simulation it replaces them by the unknown value X in every other clock:
+
+\excerpt{pat-xread}
+
+A module that uses read data in a clock in which it did not read receives X, the X spreads to
+its outputs, and its test fails. In hardware the line is absent. The two checks cost nothing on
+the chip. \Cref{ch:memories} describes the defects of this kind that the design had.
+
+\section{Reset for control, none for data}\label{sec:pat-reset}
+
+A flip-flop with a reset needs the reset signal routed to it, and on this chip the flip-flops of
+a block of eight cells share one reset. A register without a reset can be placed more freely. The
+design resets a register when its value after power-up could cause an action, and leaves it
+without a reset when a valid bit protects it.
+
+\excerpt{pat-reset}
+
+The tags of the convolution engine become the enables of the multipliers, so they are reset. The
+pixels that travel beside them are ignored unless a tag says otherwise, so they are not.
+
+The chip has no reset pin that the designs use. A counter that starts at zero when the chip is
+configured holds the reset for eight clocks:
+
+\excerpt{pat-por}
+
+This relies on a property of the FPGA. Its flip-flops take the initial value given in the source
+when the bitstream is loaded.
+
+\section{Moving a decision out of a critical clock}\label{sec:pat-early}
+
+An engine checks its operands before it starts. The check compares several fields and adds two
+of them, and its result decides what the engine does in the clock in which it is started. Done in
+that clock, the comparisons and the addition would lie in front of the first state transition.
+The operand bytes are stable one clock earlier, so the verdict is computed then and registered.
+
+\excerpt{pat-early}
+
+The pattern applies whenever the inputs of a decision are known before the decision is needed.
+It costs one flip-flop here. \Cref{ch:timing} gives the paths that such registers removed.
+
+\section{Functions for trees}\label{sec:pat-function}
+
+A function describes a piece of combinational logic that is used in several places. The count of
+ones in 16 bits is written as a tree of adders with four levels:
+
+\excerpt{pat-function}
+
+Written as a loop that adds one bit at a time, the same count would be described as a chain of
+16 adders, and the tool would have to discover the tree. The function states the structure that
+is wanted.
+
+\section{Attributes for the synthesis tool}\label{sec:pat-attribute}
+
+An attribute in the source tells the synthesis tool how to implement a signal. The design uses
+one, on a delay line of the binary engine.
+
+\excerpt{pat-attribute}
+
+Without it the tool replaces the four registers by a block RAM that is read and written at one
+address in every clock. \Cref{ch:memories} explains why the design refuses that, and the build
+tool stops if the synthesis log shows that it happened anyway.
+
+\section{Pins}\label{sec:pat-pins}
+
+A pin that the chip drives at some times and reads at others is described in the top-level
+module only, with a high-impedance value for the time in which the chip does not drive it.
+
+\excerpt{pat-tristate}
+
+Inside the chip every signal has one driver and no module below the top level contains a
+high-impedance value. The link receives the pin's value and supplies an output value and an
+output enable as two ordinary signals.
+
+\section{What the two tools accept}\label{sec:pat-tools}
+
+The simulator and the synthesis tool read the same sources and do not accept the same language.
+Two constructs that the simulator accepts were refused by the synthesis tool in this project. It
+does not select a field of a structure that a function returns, and it does not accept a
+structure literal as the argument of a function. The tournament of \cref{ch:lutnet} works around
+both with an intermediate signal and a concatenation.
+
+\excerpt{pat-synplify}
+
+A design is therefore synthesised early and often while it is written. A module that simulates
+is not yet a module that builds.
+
+\section*{Exercises}
+
+\begin{exercise}
+The pipeline of \cref{sec:pat-valid} carries the neuron number \code{n} through four stages as a
+10-bit value. A colleague proposes to remove these 40 flip-flops and to count finished neurons at
+the end of the pipeline. State what the count at the end must be reset by, and find a sequence of
+two layers that run back to back for which the proposal needs more care than the pattern.
+\end{exercise}
+
+\begin{exercise}
+Rewrite the excerpt of \cref{sec:pat-fsm} so that \code{done} is assigned in every branch of the
+case statement and has no default at the top. Count the assignments, and describe the failure
+that occurs when a new branch is added without one.
+\end{exercise}
+
+\begin{exercise}
+A register holds the weights that the convolution engine reads during a layer. Decide with the
+rule of \cref{sec:pat-reset} whether it needs a reset, and name the signal that protects it.
+\end{exercise}
+
+\begin{exercise}
+Write a function \code{popcount64} in the style of \cref{sec:pat-function} that uses
+\code{popcount16} four times. Give the number of adder levels between its input and its output.
+Compare with the binary engine, which registers the four partial counts before it adds them, and
+say what the register changes.
+\end{exercise}
+
+\begin{exercise}
+The power-on reset of \cref{sec:pat-reset} would not work on a chip whose flip-flops start with
+unknown contents. Describe what could happen, and give a circuit that such a chip would need.
+\end{exercise}
+
+\begin{exercise}
+In \cref{sec:pat-early} the verdict is registered in every clock, also when no instruction is
+being started. Explain why this is safe, using rule 1 of the engine port in
+\code{rtl/npu/eng_pkg.sv}.
+\end{exercise}

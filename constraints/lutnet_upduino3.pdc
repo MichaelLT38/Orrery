@@ -1,0 +1,11 @@
+# lutnet: link pins + RGB LED (pin-to-colour as observed on the board)
+ldc_set_location -site {15} [get_ports sck]
+ldc_set_location -site {14} [get_ports mosi]
+ldc_set_location -site {17} [get_ports miso]
+ldc_set_port -iobuf {PULLMODE=UP} [get_ports sck]
+ldc_set_port -iobuf {PULLMODE=UP} [get_ports mosi]
+ldc_set_location -site {39} [get_ports led_r]
+ldc_set_location -site {40} [get_ports led_g]
+ldc_set_location -site {41} [get_ports led_b]
+# Clock: HSOSC, 24 MHz nominal, constrained at 26.4 MHz (oscillator +10 %, see npu_upduino3.pdc).
+create_clock -name {clk24} -period 37.879 [get_nets clk]

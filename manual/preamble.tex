@@ -1,0 +1,106 @@
+% Preamble of the Orrery manual and of the quick start. Built with LuaLaTeX (manual/build.lua).
+\usepackage{fontspec}
+\usepackage[a4paper, margin=28mm, top=30mm, bottom=30mm]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{siunitx}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, calc, fit}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise, noabbrev]{cleveref}
+
+\sisetup{group-separator={,}, group-minimum-digits=4, group-digits=integer}
+\definecolor{orreryblue}{HTML}{1C5CAB}
+\definecolor{orrerygrey}{HTML}{6F6E69}
+\definecolor{orrerysoft}{HTML}{F4F3F0}
+\emergencystretch=2em
+
+% ---- parts: a title page for each part, and the part name in the running head ----
+\newcommand{\currentpart}{}
+\newcommand{\orrerypart}[2]{% #1 title, #2 one paragraph saying what the part is for
+  \clearpage
+  \renewcommand{\currentpart}{#1}%
+  \refstepcounter{part}\phantomsection
+  \addcontentsline{toc}{part}{\thepart\hspace{1em}#1}%
+  \thispagestyle{empty}%
+  \vspace*{0.24\textheight}%
+  \begin{center}
+    {\huge\bfseries Part \thepart\par}\vspace{7mm}
+    {\Huge\bfseries #1\par}\vspace{14mm}
+    \begin{minipage}{0.74\textwidth}\large #2\end{minipage}
+  \end{center}
+  \clearpage}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{orrerygrey}\ifx\currentpart\empty\else Part \thepart: \currentpart\fi}
+\fancyhead[R]{\small\color{orrerygrey}\nouppercase{\leftmark}}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\ifdefined\chapter \renewcommand{\chaptermark}[1]{\markboth{\thechapter\quad #1}{}} \fi   % the quick start has no chapters
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+% ---- boxes ----
+% a result the hardware depends on, with a pointer to where it is implemented
+\newtcolorbox{designrule}[1][]{colback=orrerysoft, colframe=orreryblue, boxrule=0.6pt, arc=2pt,
+  left=3mm, right=3mm, top=2mm, bottom=2mm, fonttitle=\bfseries, title={Design rule}, #1}
+% something that went wrong during the build, with the measurement that showed it
+\newtcolorbox{buildlesson}[1][]{colback=white, colframe=orrerygrey, boxrule=0.6pt, arc=2pt,
+  left=3mm, right=3mm, top=2mm, bottom=2mm, fonttitle=\bfseries, title={Lesson from the build}, #1}
+% the task of a lab: what is handed out, what is asked, how it is judged
+\newtcolorbox{labbox}[1][]{colback=orrerysoft, colframe=orrerygrey, boxrule=0.6pt, arc=2pt,
+  left=3mm, right=3mm, top=2mm, bottom=2mm, fonttitle=\bfseries, #1}
+
+% ---- theorems and exercises ----
+\ifdefined\chapter
+  \newtheorem{proposition}{Proposition}[chapter]
+  \theoremstyle{definition}
+  \newtheorem{exercise}{Exercise}[chapter]
+\fi
+
+% ---- code ----
+% a name from the sources in the running text: a file, a module, a signal. Breaks at / . and _
+\newcommand{\code}[1]{\nolinkurl{#1}}
+% an excerpt of a source file, pulled by tools/excerpt.lua (manual/excerpts.lua lists them)
+\newcommand{\excerpt}[1]{\input{generated/x-#1}}
+\lstdefinelanguage{SystemVerilog}[]{Verilog}{morekeywords={logic, always_ff, always_comb, typedef, enum, struct,
+  packed, import, package, endpackage, unique, automatic, int, bit, localparam, genvar, signed, assert, property,
+  bind, interface, modport, return, final}}
+\lstset{basicstyle=\ttfamily\small, columns=fullflexible, keepspaces=true, numbers=left, numberstyle=\tiny\color{orrerygrey},
+  keywordstyle=\color{orreryblue}\bfseries, commentstyle=\color{orrerygrey}\itshape, frame=single, rulecolor=\color{orrerygrey!40},
+  breaklines=true, xleftmargin=6mm, showstringspaces=false, upquote=true}
+% a command line or a piece of a report: no keywords, no line numbers
+\lstdefinestyle{plain}{language={}, numbers=none, xleftmargin=0mm}
+
+% ---- figures drawn with TikZ ----
+\tikzset{
+  block/.style={draw=orreryblue, fill=orrerysoft, rounded corners=1.5pt, minimum height=8mm, minimum width=20mm, align=center, font=\small},
+  mem/.style={draw=orrerygrey, fill=white, minimum height=8mm, minimum width=20mm, align=center, font=\small},
+  wire/.style={-{Stealth[length=2mm]}, semithick},
+  bus/.style={-{Stealth[length=2.4mm]}, thick},
+  lbl/.style={font=\footnotesize, text=orrerygrey},
+}
+
+% ---- mathematics ----
+\newcommand{\acc}{\mathrm{acc}}
+\newcommand{\sat}{\operatorname{sat}}
+\newcommand{\sign}{\operatorname{sign}}
+\newcommand{\popcount}{\operatorname{popcount}}
+\newcommand{\abs}[1]{\left\lvert #1 \right\rvert}
+\newcommand{\floor}[1]{\left\lfloor #1 \right\rfloor}
+\newcommand{\ceil}[1]{\left\lceil #1 \right\rceil}
+\newcommand{\E}{\operatorname{E}}
+
+% ---- numbers from the build (never typed by hand) ----
+\input{generated/models.tex}
+\input{generated/acc_bound.tex}
+\input{generated/results.tex}
+\input{generated/seeds.tex}
+\input{generated/version.tex}

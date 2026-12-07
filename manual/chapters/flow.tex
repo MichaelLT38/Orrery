@@ -1,0 +1,237 @@
+\chapter{From source to bitstream}\label{ch:flow}
+
+A design becomes hardware in four steps that the build tools run one after another. Each step
+makes decisions that the source text leaves open, and each writes a report. After this chapter
+you can name the steps and their reports, say what the logic cells of a design are used for,
+read a table of cells per module, and state what a finished build does and does not guarantee.
+
+\section{The four steps}\label{sec:flow-steps}
+
+\begin{description}
+  \item[Synthesis] The synthesis tool reads the SystemVerilog sources and produces a netlist: a
+        list of lookup tables, carry cells, flip-flops and instances of the chip's large
+        primitives, with the connections between them. It decides how each expression becomes
+        logic. Its log lists warnings, and a second report lists the cells of every instance.
+  \item[Map] The mapper fits the netlist to the resources of this chip. It pairs lookup tables
+        with flip-flops into logic cells, assigns memories and multipliers to their blocks and
+        checks the constraints. Its report counts what the design uses.
+  \item[Place and route] The placer gives every cell a position on the chip, and the router
+        connects the cells through the chip's wires and switches. Both work towards the clock
+        constraint. The report states whether every connection could be completed.
+  \item[Timing analysis and bitstream] The timing analyser computes the delay of every path
+        between two registers and compares it with the clock period (\cref{ch:timing}). The last
+        step writes the bitstream, the file that configures the chip.
+\end{description}
+
+The build script of this project runs the four steps for one design.
+
+\excerpt{flow-tcl}
+
+A build takes about five minutes. \Cref{tab:reports} lists the reports that the rest of this
+part reads.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l l p{0.52\textwidth}}
+\toprule
+Step & File & Read it for \\
+\midrule
+Synthesis & \code{.srr}     & warnings about the project's own files \\
+Synthesis & \code{.areasrr} & registers, lookup tables and carry cells per instance \\
+Map       & \code{.mrp}     & cells in use, memories, multipliers, constraints that were dropped \\
+Place and route & \code{.par} & connections that could not be routed \\
+Timing    & \code{.twr}     & the highest clock frequency and the slowest paths \\
+\bottomrule
+\end{tabular}
+\caption{The reports of a build, in \code{build/<design>/impl_1/}. The tool
+\code{tools/report.lua} reads all five and writes the tables of this part.}
+\label{tab:reports}
+\end{table}
+
+\section{What the cells are used for}\label{sec:flow-cells}
+
+The chip has \num{\ChipLut} logic cells. \Cref{tab:cells} shows how many each design occupies and
+for what. The four kinds follow from the structure of the cell (\cref{sec:cell}).
+
+\begin{table}[ht]
+\centering
+\input{generated/tab-cells}
+\caption{The lookup tables of each design by use, from the map reports, and the flip-flops in
+use.}
+\label{tab:cells}
+\end{table}
+
+\begin{description}
+  \item[Logic] A lookup table that computes a function of up to four signals.
+  \item[Carry] A cell on a carry chain, which is one bit of an adder, a counter or a comparison
+        of magnitudes. The design \code{npu} has \NpuCarryPct\,\% of its cells in carry chains. Its
+        accumulators, its counters and the address arithmetic of the link are all adders.
+  \item[Feed-through] A lookup table that computes nothing and only passes a signal to the
+        flip-flop of its cell. Every register that follows no logic costs one. Shift registers,
+        the second flip-flop of a synchroniser, and registers behind a memory or a multiplier
+        block are of this kind. In \code{npu}, \NpuFeedPct\,\% of the cells are feed-throughs.
+  \item[Replicated] A copy of a lookup table that the tools made so that one signal with many
+        destinations is driven from several places.
+\end{description}
+
+The number of flip-flops is smaller than the number of cells in every design. A cell without a
+flip-flop is pure logic, and a flip-flop never comes without a cell.
+
+On this chip a register is therefore never free. A delay of one clock for a 16-bit value costs
+16 cells, the same as a 16-bit adder. The designs avoid registers that only hold what could be
+computed from a neighbour (\cref{sec:cv-walker}), and they do not store what no logic reads
+(\cref{sec:ln-input}).
+
+\section{Cells by module}\label{sec:flow-modules}
+
+The synthesis tool reports the cells of every instance. \Cref{tab:area-npu,tab:area-cnn,tab:area-bnn,tab:area-lut}
+give these counts for the four designs, with the copies of a generate loop added together. The
+counts are taken before the mapper adds its feed-through cells, so they add up to less than the
+totals of \cref{tab:cells}.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-area-npu}
+\caption{Cells per module of the design \code{npu}, from the synthesis report. A carry cell
+holds two lookup tables, and the column ``Cells'' is the lookup tables plus twice the carry
+cells.}
+\label{tab:area-npu}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-area-cnn}
+\caption{Cells per module of the design \code{npu_cnn}.}
+\label{tab:area-cnn}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-area-bnn}
+\caption{Cells per module of the design \code{npu_bnn}.}
+\label{tab:area-bnn}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-area-lut}
+\caption{Cells per module of the design \code{lutnet}.}
+\label{tab:area-lut}
+\end{table}
+
+Three observations can be read from the tables.
+
+\paragraph{The platform is the larger part.} In the three designs with a program, the modules of
+the platform hold more cells than the modules that compute. In \code{npu} the platform is
+\NpuPlatPct\,\% of the synthesis total, in \code{npu_cnn} \CnnPlatPct\,\% and in \code{npu_bnn}
+\BnnPlatPct\,\%. A comparison of whole designs therefore compares mostly platforms. The engines
+are compared by their own rows: \NpuCellsMv{} cells for the fully connected engine,
+\CnnCellsConv{} for the convolution engine and \BnnCellsXnor{} for the binary engine, which is the
+only one that contains its arithmetic.
+
+\paragraph{Multiplexers are expensive.} The register module computes nothing. It selects one of
+16 words of 32 bits for the link, and it occupies \NpuCellsRegs{} cells in \code{npu}. The
+requantizer's largest part is the selection of one accumulator. A lookup table with four inputs
+holds a multiplexer with two data inputs, so a selection among $k$ words of $w$ bits takes about
+$(k - 1)\, w$ lookup tables in a tree, less what the tools save by merging levels.
+
+\paragraph{The link is the largest module.} The framer of the link is the largest single module
+of three designs, with \NpuShareFramer\,\% of \code{npu}. It handles one byte in about 38 clocks
+and has time to spare, but it has many states and several wide counters and comparisons. A
+module that is slow in its task can still be large.
+
+\section{Synthesis sees the whole design}\label{sec:flow-noise}
+
+The synthesis tool optimises across the boundaries of modules. It removes logic whose outputs
+nothing uses, shares identical expressions between modules, and moves registers through logic.
+The cells of a module in the report therefore depend on the module's surroundings.
+
+\begin{buildlesson}
+A change inside the link's framer was followed by changes in modules that had not been touched.
+In the same build the boot loader grew by 52 cells, the search engine by 28 and the register
+module by 21. The total of \code{npu} rose by 83 cells, while the same source change made
+\code{npu_bnn} smaller by 127 and \code{npu_cnn} smaller by 64. A difference of a hundred cells
+between two builds is therefore no evidence about the change that was made. \Cref{ch:seeds}
+makes the same point for the clock frequency, with the statistics to deal with it.
+\end{buildlesson}
+
+\section{What the tools do without being asked}\label{sec:flow-unasked}
+
+A synthesis tool is free to implement a description in any way that behaves the same in its
+model of the hardware. Three of its choices mattered in this project.
+
+\paragraph{Memories from registers.} The tool recognises a chain of registers as a shift
+register and may implement it in a block RAM. It did so twice in this design, and the result
+broke a rule of the block RAM that the tool's model does not contain (\cref{sec:row-rule}). The
+tool reports each such memory with a warning. The build tool of this project reads the log and
+refuses a bitstream in which the warning appears.
+
+\paragraph{Registers for a read enable.} For a memory described as an array with a read enable,
+the tool added a register and a multiplexer per data bit to imitate the enable
+(\cref{sec:ram-dp}).
+
+\paragraph{Dropped constraints.} A clock constraint names a net. Two of the four designs have an
+additional top-level module, in which the clock net has another name. The constraint matched
+nothing there, the mapper dropped it with a warning, and the tools used a slower default. The
+designs were built and analysed against the wrong clock until the report of dropped constraints
+was read. Each kind of top-level module now has its own constraint file, and the reports of this
+project show the number of dropped constraints for every build.
+
+All three were reported by the tools, in warnings among several hundred others. The practice
+that follows is to decide which warnings are fatal and to let the build fail on them.
+
+\section{What a build guarantees}\label{sec:flow-guarantee}
+
+\paragraph{Repeatability.} The same sources give the same bitstream. Two builds of one design
+differ in three bytes of the file, the time of day in its header. A change that touches only
+comments gives the same configuration data. The tool that publishes a bitstream compares the
+configuration data with the bitstream it replaces and reports whether the circuit changed. If it
+did not, everything that was verified on the board still holds.
+
+\paragraph{Identity.} A published bitstream is recorded with a fingerprint of every file that
+went into it: the sources, the constraints and the build script. A tool recomputes the
+fingerprints and names every bitstream that is older than its sources. The regression ends with
+this check, so that a simulation of new sources is not taken as a statement about old
+bitstreams.
+
+\paragraph{What it does not guarantee.} A build that completes says that the design fits and is
+routed, and its timing report says whether the clock is met in the tool's model of the chip. It
+says nothing about what the design computes. That is the subject of \cref{ch:simulation}.
+
+\section*{Exercises}
+
+\begin{exercise}
+From \cref{tab:cells}, compute for each design the share of its cells that are carry cells and
+the share that are feed-throughs. Explain the high share of feed-throughs in \code{lutnet} with
+\cref{sec:ln-input}.
+\end{exercise}
+
+\begin{exercise}
+Estimate the lookup tables of a multiplexer that selects one of 16 words of 32 bits, built as a
+tree of two-input multiplexers. Compare with the row of the register module in \cref{tab:area-npu}
+and name two changes to the contract that would make the module smaller.
+\end{exercise}
+
+\begin{exercise}
+The synthesis total of \code{npu} in \cref{tab:area-npu} is smaller than its number of cells in
+\cref{tab:cells}. Account for the difference with the columns of \cref{tab:cells}.
+\end{exercise}
+
+\begin{exercise}
+A colleague reports that a change saved 60 cells in the requantizer and wants to keep it.
+Describe the measurement you would ask for before agreeing, using \cref{sec:flow-noise}.
+\end{exercise}
+
+\begin{exercise}
+The fingerprint of a bitstream includes the build script. Give an edit of the build script that
+changes the circuit and one that does not, and explain why the fingerprint treats them alike.
+\end{exercise}
+
+\begin{exercise}
+List the warnings that you would make fatal in a project of your own after reading
+\cref{sec:flow-unasked}, and for each the report in which it appears.
+\end{exercise}

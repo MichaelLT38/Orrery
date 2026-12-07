@@ -1,0 +1,3 @@
+# Windows batch files must keep CRLF line endings, whatever system the repo is cloned on
+*.cmd text eol=crlf
+*.bat text eol=crlf

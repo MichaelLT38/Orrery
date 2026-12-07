@@ -1,0 +1,177 @@
+\chapter{Simulating the routed design}\label{ch:postroute}
+
+The last simulation before the board uses what the build tools produced: the netlist of the
+placed and routed design, made of the chip's own cells, with the delay of every cell and wire.
+After this chapter you can say what this simulation can find that no other step finds, read its
+output, which is dominated by messages that do not matter, and explain two ways in which such a
+simulation can report a failure that is not in the design.
+
+\section{What it adds}\label{sec:post-adds}
+
+A simulation of the sources runs the designer's description with no delays. The timing analysis
+examines the routed design without running it. The simulation of the routed design does both
+things at once, on the same object that becomes the bitstream. It can find three kinds of fault
+that the other steps miss.
+
+\begin{itemize}
+  \item A difference between the sources and the netlist. The synthesis tool is free to
+        implement a description in ways that behave differently under conditions that the
+        description left open (\cref{sec:flow-unasked}).
+  \item A primitive that is used outside its specification. The netlist contains the vendor's
+        models of the block RAMs and the multiplier blocks, configured as the tools configured
+        them.
+  \item A dependence on a start value. The simulation starts with every net unknown, as far
+        as the cells allow, and a circuit that works only from a lucky start shows unknown
+        values.
+\end{itemize}
+
+In this project the second kind was found, on the first run (\cref{sec:row-rule}).
+
+\section{The flow}\label{sec:post-flow}
+
+A tool of Radiant writes the routed design as a Verilog netlist of cells and a file of delays for
+the slowest conditions. The simulator loads the netlist in place of the design's sources,
+annotates the delays, and runs the testbench that drives the pins. The testbenches of this
+level are the same files that the regression runs on the sources (\cref{tab:sim-levels}), so a
+difference in behaviour is a difference between the sources and the routed design.
+
+One command does the whole flow for a design and ends with a verdict.
+
+\begin{lstlisting}[style=plain]
+luajit tools/sim_post.lua npu_cnn
+\end{lstlisting}
+
+A run takes several minutes, most of it for a few thousand clocks of a netlist of about
+twelve thousand cells.
+
+\section{Three kinds of message}\label{sec:post-messages}
+
+The log of such a run contains thousands of lines that look like errors. They are of three
+kinds, and two of the kinds are expected. A reader who cannot tell them apart will either
+ignore all of them or believe none of the runs. The tool \code{tools/post_check.lua} sorts them,
+and \cref{tab:postroute} gives its counts for the four designs.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-postroute}
+\caption{The simulations of the four routed designs. The three columns in the middle count the
+timing checks that fired: in the first 50~ns, later at the flip-flops behind the two asynchronous
+pins, and elsewhere. The last column counts the messages of the vendor's RAM model, which are not
+judged.}
+\label{tab:postroute}
+\end{table}
+
+\paragraph{Timing checks in the first nanoseconds.} Every cell model checks the setup and hold
+times of its flip-flop. The simulation starts with unknown values, and the oscillator's model
+gives its first edge after 16~ns, while constants are still travelling through the delays of
+the wires. Checks fire at that edge. A chip has finished its configuration long before its first
+clock edge, so these messages describe the start of a simulation and nothing else. The tool
+allows them in the first 50~ns, which ends before the second edge.
+
+\paragraph{Timing checks on the synchronisers.} The first flip-flop of a synchroniser samples a
+pin that changes without relation to the clock, and its checks fire now and then, by design
+(\cref{sec:sync}). The tool does not take this on trust. For every flip-flop with a violation it
+looks up the cell in the netlist and accepts the violation only if the flip-flop's input comes
+from one of the two asynchronous pins, directly or through the lookup table of its own cell.
+
+\paragraph{Timing checks elsewhere.} Any other violation means that a path inside the design was
+slower than the clock in this run. None is allowed.
+
+\paragraph{The RAM model's own warnings.} The vendor's model of the block RAM prints a warning
+whenever its read and write enables are both high at the same row. It prints it also between two
+clock edges, while one of the addresses is still changing. The clean run of \code{npu_cnn}
+contains \num{\CnnPostCollisions} of these warnings. They are counted and not judged. The judge of the row rule is a small checker
+that is attached to every block RAM of the netlist and looks at the clock edge.
+
+\excerpt{post-watch}
+
+The library cell of the block RAM accepts no attached checker. The netlist wraps each cell in a
+module of its own, and the checkers are attached to those. Each checker prints one line when
+the simulation starts, and the tool compares the number of these lines with the number of block
+RAMs in the netlist, so that a checker which failed to attach does not pass for a clean run.
+
+\section{A failure that was not in the design}\label{sec:post-notifier}
+
+A cell model answers a violated timing check by setting its flip-flop to the unknown value X.
+This is called the notifier, and it is meant to make a timing violation visible in the values of
+the simulation. Combined with the violations of the first clock edge it produced a failure that
+no chip would show.
+
+\begin{buildlesson}
+In one run every reply of the link carried a wrong checksum, in a netlist whose bitstream had
+passed every test on the board. At the first clock edge a timing check had fired on one bit of
+the register that holds the next byte for the reply queue, and the notifier had set that bit to
+X. A reset would clear it, but the reset of that register had been asserted since the start of
+the simulation, and a reset that is already asserted is no event to a model that reacts to
+edges. The bit stayed X until the first byte that happened to write it.
+
+The simulations now run with the notifier switched off. Every violated check is still reported
+and sorted as in \cref{sec:post-messages}, and none changes a value. The fault was found with a
+trace of every write and read of one block RAM in the netlist, which the checker of
+\cref{sec:post-messages} prints on request, and which showed the unknown bit arriving in the
+queue from outside.
+\end{buildlesson}
+
+An earlier run of the same kind had passed. It had the same exposure and a start in which no
+check happened to hit a register that mattered.
+
+\section{Unknown values that spread}\label{sec:post-x}
+
+The model of the single-port RAM gives X at its output until it has been read once. In the
+sources this is harmless, because nothing uses the output before the first read. In a netlist of
+gates, an X on one input of a multiplexer can reach the output even when the multiplexer selects
+another input, depending on how the synthesis tool merged the selection with other logic. The
+read path of the memories now starts with its selection on a source that is always defined
+(\cref{sec:mem-read}).
+
+The general point is that a simulation of gates is more pessimistic about unknown values than
+the hardware, and that a design which is clean under that pessimism has one fewer way to
+surprise.
+
+\section{What a passing run shows}\label{sec:post-shows}
+
+A passing run shows that the routed netlist, with the slowest delays and the vendor's models,
+computes what the testbench expects, that no block RAM was read and written in one row at a
+clock edge, and that every timing violation is one of the two expected kinds.
+
+The testbenches of this level are short, a few thousand clocks with small networks. They do not
+repeat the regression, and they do not replace the timing analysis, which examines every path
+where a simulation examines the paths that its stimulus happens to use. The three steps cover
+each other's gaps. The regression checks the function, the analysis checks every path, and this
+simulation checks that the circuit which was analysed computes the function which was tested.
+
+\section*{Exercises}
+
+\begin{exercise}
+A timing check fires 3~ms into a run on a flip-flop whose input comes, through one lookup table,
+from the pin MOSI. Decide how the tool classifies it. Then decide for a flip-flop whose input
+comes through two lookup tables from the same pin, and say what such a circuit would mean for
+the design rule of \cref{sec:sync}.
+\end{exercise}
+
+\begin{exercise}
+The settling time of 50~ns ends before the second clock edge at about 58~ns. Explain why the
+window must not include the second edge, and what a violation at the second edge would say
+about the design.
+\end{exercise}
+
+\begin{exercise}
+Explain why a reset that has been asserted since time zero does not clear a flip-flop that a
+notifier sets to X at 16~ns, for a model that describes the flip-flop with a statement that is
+sensitive to the edges of clock and reset. Describe what a chip does in the same situation.
+\end{exercise}
+
+\begin{exercise}
+The vendor's RAM model warns between clock edges. Describe a sequence of two clocks, with the
+read and write addresses of each, in which the addresses are equal for a moment between the two
+edges and different at both edges. Use the fact that the two addresses come from different
+registers through wires of different lengths.
+\end{exercise}
+
+\begin{exercise}
+A colleague proposes to skip the simulation of the routed design because the timing analysis
+passes and the regression passes. Give one fault from this book that both of those steps passed
+and this simulation found, and one fault that this simulation would miss and the timing analysis
+would find.
+\end{exercise}

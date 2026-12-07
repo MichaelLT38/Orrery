@@ -1,0 +1,214 @@
+\chapter{The sequencer and the boot loader}\label{ch:sequencer}
+
+A network of several layers is run by a stored program, and a board that is switched on without
+a PC has to find its model by itself. After this chapter you can follow the sequencer through an
+instruction clock by clock, compute the length of a program, say how a program ends when
+something is wrong with it, and describe how the default design loads and tests its model at
+power-up.
+
+\section{Programs}\label{sec:programs}
+
+A program is a sequence of instructions in the program memory, which holds 32 of them. An
+instruction is 16 bytes. Its first byte is the opcode and the next eleven are operands
+(\cref{ref:instr}). The PC starts a program with a \code{RUN} command that names its first
+instruction, so several programs can be kept in the memory at the same time. The perceptron's
+model comes with four.
+
+\begin{center}
+\begin{tabular}{r p{0.68\textwidth}}
+\toprule
+First instruction & Program \\
+\midrule
+0  & one image from activation buffer A \\
+8  & two images in one pass, one in buffer A and one in buffer B \\
+16 & the same with the accumulators cut to 16 bits, to show what too narrow an accumulator does (\cref{sec:width}) \\
+24 & one image from the staging buffer \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The instruction set has five opcodes. Four of them name an engine, and the fifth, \code{HALT},
+ends the program.
+
+\section{The sequencer}\label{sec:seq}
+
+The sequencer has four states. It fetches an instruction byte by byte, looks at the opcode,
+starts an engine, and waits for it.
+
+\excerpt{seq-decode}
+
+\paragraph{Fetch.} The program memory is eight bits wide, and a read takes one clock. The
+sequencer presents the addresses of bytes 0 to 11 in twelve consecutive clocks and stores each
+byte one clock after its address. The fetch takes 13 clocks. Bytes 12 to 15 of an instruction
+are reserved and are not read.
+
+\paragraph{Decode.} The sequencer looks at one thing, the opcode. Opcode 0 ends the program.
+Opcode $k$ starts the engine in slot $k - 1$, if the bitstream has one there. The eleven operand
+bytes are passed to all engines as they are, and the engine that is started interprets them. The
+sequencer knows nothing about layers, buffers or shifts.
+
+\paragraph{Wait.} The engine reports \code{done} for one clock. If it also reports a result, the
+sequencer shifts its result register up by 16 bits and puts the new result into the lower half.
+A program with two searches for the largest output therefore returns both answers in one 32-bit
+word, which is what the program for two images does.
+
+\paragraph{The clocks of a program.} The sequencer adds a fixed number of clocks to every
+instruction. A layer costs the 13 clocks of the fetch, one clock to decode, one clock in which
+the engine sees its start, and one in which the sequencer sees \code{done}. These are 16 clocks
+on top of the clocks in which the engine is busy. The search for the largest output begins to
+work in the clock of its start and reports \code{done} with its last comparison, so it costs 14.
+\code{HALT} costs the fetch and the decode, also 14. For the perceptron's program of two layers,
+a search and a halt this is $16 + 16 + 14 + 14 = 60$ clocks, and with the \num{\NpuEngClocks}
+engine clocks of \cref{sec:util} the program takes the \num{\NpuClocks} clocks that the chip
+reports.
+
+The fetch is not optimised. A wider program memory would deliver an instruction in one clock
+and save 12 clocks per instruction, which is less than 1\,\% of this program. The memory would
+need four block RAMs in place of one.
+
+\section{Programs that cannot finish}\label{sec:seq-errors}
+
+The PC waits for the reply of a \code{RUN} until the program ends. A program that never ended
+would leave the link waiting forever, so the sequencer ends every program, and the result tells
+the PC how.
+
+\begin{center}
+\begin{tabular}{l l}
+\toprule
+Result & Cause \\
+\midrule
+the engines' results & the program reached \code{HALT} \\
+\texttt{0xFFFFFFFF} & an opcode that is not defined, or whose engine this bitstream lacks \\
+\texttt{0xFFFFFFFE} & 32 instructions were executed without a \code{HALT} \\
+\texttt{0xFFFFFFFD} & an engine refused its operands \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+No program that ends at a \code{HALT} can produce one of the three codes. The result of an
+engine is an index below \num{2048}, so both halves of the register stay far below
+\texttt{0xFFFF}.
+
+An engine checks its operands when it is started. It refuses a buffer that does not exist, a
+source that is also the destination, a shift above 31, a size outside its range and a parameter
+index past the end of the memory. A refused instruction writes nothing. The limits of each
+instruction are listed in \cref{ref:instr}.
+
+\section{Starting and replying}\label{sec:seq-run}
+
+The link starts the sequencer with a pulse and receives a pulse when the program has ended. The
+reply of the \code{RUN} command is the result and the clock count, which the sequencer keeps in
+two registers. The link sends them as they are, without a copy. The registers must therefore
+hold still until the reply has left. When a second \code{RUN} waits in the queue, the link sends
+the reply of the first program and only then starts the second.
+
+\section{The boot loader}\label{sec:boot}
+
+The weight memory is empty after power-up (\cref{sec:chip-mem}). The default design fills it
+without a PC. Its boot loader reads a model from the flash chip, stores it as the PC would, and
+then tests it.
+
+\paragraph{The image.} The model lies in the flash at address \texttt{0x100000}, above the
+bitstream. It starts with a header of 32 bytes, followed by the contents of the weight memory,
+the parameter memory and the program memory, and then by a number of test records. A test record
+is an image and the answer that the software model gives for it. The image of the perceptron is
+\num{\MlpFlashBytes} bytes, of which \num{\MlpFlashModelBytes} are the model and the rest are
+\MlpSelfTests{} test records.
+
+\paragraph{Reading.} After configuration the boot loader waits a millisecond, takes over the four
+wires of the SPI bus as master, wakes the flash chip and sends a read command with the address
+of the image. From then on every eight clocks of its SPI clock deliver one byte. The SPI clock
+is half the chip's clock.
+
+\paragraph{The check.} The boot loader reads the header first and decides whether the image can be
+used.
+
+\excerpt{boot-usable}
+
+An image is refused if its first four bytes are not the letters \code{ORRM}, if it was made for
+another major version of the contract, or if its model needs wider accumulators than the
+bitstream has. The last test is the hardware's side of the bound of \cref{sec:width}. The
+exporter has proved the width that the model needs and written it into the header.
+
+\paragraph{Storing.} The boot loader writes the three sections through the host port of the
+memories, one byte per request, as the link does. A multiplexer gives that port to the boot
+loader until it has finished and to the link afterwards.
+
+\excerpt{core-hostmux}
+
+The memories need no third port and no knowledge of the boot loader. The link is held in reset
+during this time.
+
+\paragraph{The self test.} For each test record the boot loader writes the image into activation
+buffer A, starts the program at instruction 0 through the sequencer and compares the result
+with the stored answer.
+
+\excerpt{boot-run}
+
+The numbers of passed and stored tests can be read in the \code{SELFTEST} register, and the
+light on the board shows the outcome until the PC first speaks to the board: green if every test
+passed, red if one failed, and blue if the flash held no usable image.
+
+The self test exercises the whole path from the flash chip through the memories, the sequencer,
+the engines and the multipliers, on \MlpSelfTests{} images, each time the board is switched on.
+A board that shows green has computed \MlpSelfTests{} correct answers without a PC.
+
+\paragraph{Time.} Reading the image takes about 0.1 seconds at an SPI clock of 12~MHz. The
+\MlpSelfTests{} test runs take \num{\NpuClocks} clocks each, 28~ms together. The board is ready
+about 0.13 seconds after configuration.
+
+\paragraph{The shared wires.} The boot loader drives wires that the PC also drives when it uses
+the link. The two must not drive at the same time. The software on the PC releases the wires
+before it lets the FPGA configure, and the chip stops driving them when the boot loader has
+finished (\cref{sec:pat-pins}).
+
+\section{The status light}\label{sec:led}
+
+A program takes less than half a millisecond, which is too short to see. The module
+\code{rtl/link/led_activity.sv} therefore stretches what it shows. While a program runs and for
+0.4 seconds afterwards the light shows that the chip is working. For the next 0.3 seconds it
+shows that a result is ready. Programs that follow each other closely keep the first state.
+
+The two durations are counted in ticks of 22~ms, which the platform derives from a counter that
+it has anyway, so each duration needs a counter of five bits. Counting 0.4 seconds in clocks
+would need 24 bits. The state of the light is also a field of the \code{STATUS} register, so the
+test on the board can check it without a camera.
+
+\section*{Exercises}
+
+\begin{exercise}
+The binary network's program is two layers and a halt. A layer of the binary engine with $N$
+neurons of $R$ rows keeps the engine busy for $N R + 5$ clocks. Compute the clocks of the program
+for the network of \cref{ch:binary} and compare with the measured \num{\BnnClocks}.
+\end{exercise}
+
+\begin{exercise}
+The program for two images returns \texttt{0x00070002} as its result. State the two answers and
+which image each belongs to. Then explain what the PC would read if a program contained three
+searches for the largest output.
+\end{exercise}
+
+\begin{exercise}
+Write, as a list of instructions with their fields, a program that runs only the first layer of
+the perceptron on the image in buffer A. Name the regions in which the PC then finds the 64
+outputs and the 64 sums.
+\end{exercise}
+
+\begin{exercise}
+The limit of 32 executed instructions equals the size of the program memory. The program
+counter has five bits and wraps around. Describe what a program without a \code{HALT} does
+before the limit stops it, and explain why the limit is on executed instructions and not on the
+value of the program counter.
+\end{exercise}
+
+\begin{exercise}
+Estimate the time from configuration to a green light for a model whose image is twice as large
+and has 500 test records, each run taking \num{\NpuClocks} clocks. State which of the two parts
+you would shorten first, and how.
+\end{exercise}
+
+\begin{exercise}
+Suppose the sequencer copied the result and the clock count into a second pair of registers for
+the reply. State what this would allow that \cref{sec:seq-run} forbids, and what it would cost
+in flip-flops.
+\end{exercise}

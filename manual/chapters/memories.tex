@@ -1,0 +1,278 @@
+\chapter{The memories}\label{ch:memories}
+
+The address map of the contract names nine regions. This chapter shows which memory of the chip
+is behind each of them. After it you can count the block RAMs that a memory of a given size
+needs, state the rule that a block RAM imposes on reading and writing in the same clock, explain
+how that rule changed four modules of this design, and describe how a 32-bit counter is read
+through a port that is eight bits wide.
+
+\section{From regions to memories}\label{sec:mem-map}
+
+\Cref{tab:mem-map} lists the regions and what implements them. The module
+\code{rtl/mem/mem_sys.sv} contains all of them except the registers.
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{l r l r}
+\toprule
+Region & Size & Built from & Block RAMs \\
+\midrule
+Weights              & \num{16384} rows of 64 bits   & the four single-port RAMs        & 0 \\
+Activation buffer A  & \num{2048} bytes              & \num{2048} $\times$ 2, four blocks   & 4 \\
+Activation buffer B  & \num{2048} bytes              & \num{2048} $\times$ 2, four blocks   & 4 \\
+Staging              & two banks of \num{1024} bytes & \num{1024} $\times$ 4, two per bank  & 4 \\
+Parameters           & 512 words of 32 bits          & 512 $\times$ 8, one per byte        & 4 \\
+Trace                & 256 words of 32 bits          & 256 $\times$ 16, two blocks          & 2 \\
+Program              & 512 bytes                     & 512 $\times$ 8, one block            & 1 \\
+Bit buffers          & two of 16 rows of 64 bits     & 256 $\times$ 16, four per buffer     & 8 \\
+Registers            & 16 words of 32 bits           & logic                             & 0 \\
+\bottomrule
+\end{tabular}
+\caption{The regions of the address map and their memories. Staging exists in the design
+\code{npu} and the bit buffers in \code{npu_bnn}.}
+\label{tab:mem-map}
+\end{table}
+
+Three more memories are not regions. The reply queue of the link takes two block RAMs in every
+design. The convolution engine has eight weight memories and a row buffer for pooling, one block
+RAM each. The totals are \NpuEbr{} block RAMs for \code{npu}, \CnnEbr{} for \code{npu_cnn},
+\BnnEbr{} for \code{npu_bnn} and \LutEbr{} for \code{lutnet}, of the 30 on the chip
+(\cref{ex:ebr-count}).
+
+A block RAM holds \num{4096} bits in one of four shapes. The wrapper module \code{ram_dp} picks
+the widest shape that is deep enough and uses as many block RAMs as the word needs.
+
+\excerpt{mem-shape}
+
+A memory of 16 words of 64 bits therefore takes four block RAMs and uses 1024 of their
+\num{16384} bits. A block RAM is the smallest unit of memory that the chip offers, and the
+designs have block RAMs to spare. The alternative for a small memory is flip-flops, which cost
+one logic cell per bit and a multiplexer to read them.
+
+\section{Two ports}\label{sec:mem-ports}
+
+Every memory is used from two sides. The host port carries the bytes of the link, or of the boot
+loader before the link takes over. The engine port carries the reads and writes of the engine
+that is running.
+
+A block RAM and a single-port RAM have one address input per direction, so the two sides cannot
+use a memory in the same clock. The memory system gives each memory to the engines while a
+program runs and to the host otherwise:
+
+\excerpt{mem-act}
+
+The link enforces the same rule from its side. While a program runs it refuses every access to
+these memories with the error \code{BUSY} (\cref{sec:access}). The staging buffer is the
+exception, and \cref{sec:staging} describes it.
+
+\paragraph{Bytes into wide words.} The host port is eight bits wide and the memories are not. Each
+memory solves this in the way that costs least. The weight memory has a write mask, so a byte is
+written into its place in a 64-bit row. The parameter memory is built as four memories of one
+byte lane each. The bit buffers collect the first seven bytes of a row in a register and store
+the row when the eighth byte arrives, so the PC writes whole rows in order. The trace memory is
+written by the engines only, a whole word at a time.
+
+\section{The row rule of the block RAM}\label{sec:row-rule}
+
+A block RAM has a write port and a read port with separate addresses. This suggests that one
+address can be written while another is read in the same clock. On this chip that is true only
+with a restriction, and the restriction is the largest correction that the second version of
+this design contains.
+
+Physically a block RAM is 256 rows of 16 bits. In the shape of 256 words of 16 bits, a row is
+one word. In the three narrower shapes, the low eight bits of the address select the row and the
+upper bits select a part of the row. With 512 words of 8 bits, for example, the words at
+addresses $r$ and $r + 256$ are the two halves of row $r$. \Cref{fig:rows} shows the four shapes.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1mm, y=1mm]
+  \foreach \i/\n/\w/\lab in {0/1/16/{256 $\times$ 16}, 1/2/8/{512 $\times$ 8}, 2/4/4/{1024 $\times$ 4}, 3/8/2/{2048 $\times$ 2}} {
+    \begin{scope}[yshift=-\i*13mm]
+      \node[anchor=east, font=\small] at (-2, 2.5) {\lab};
+      \draw[semithick] (0, 0) rectangle (96, 5);
+      \foreach \k in {1,...,\n} {
+        \pgfmathsetmacro{\x}{96*(\k-1)/\n}
+        \pgfmathsetmacro{\xm}{96*(\k-0.5)/\n}
+        \pgfmathtruncatemacro{\off}{256*(\k-1)}
+        \ifnum\k>1 \draw (\x, 0) -- (\x, 5); \fi
+        \node[font=\scriptsize] at (\xm, 2.5) {\ifnum\off=0 $r$\else $r{+}\off$\fi};
+      }
+    \end{scope}
+  }
+  \node[lbl] at (48, 9) {one row of 16 bits};
+\end{tikzpicture}
+\caption{The words that share row $r$ of a block RAM in each of its four shapes. An entry is the
+address of a word.}
+\label{fig:rows}
+\end{figure}
+
+\begin{designrule}
+A block RAM defines no read data for a row that is written in the same clock, whichever part of
+the row is written. A design must not read and write the same row in one clock. In a shape
+deeper than 256 words, two addresses with the same low eight bits are in the same row.
+\end{designrule}
+
+The rule is easy to break without noticing. Lattice's simulation model of the block RAM returns
+the unknown value X for the whole row in this case. The chip on the board used for this book
+returns the old contents of the row. A description of a memory as an array, which is what a
+simulation of the sources uses when a memory is inferred, also returns the old contents. A
+design that breaks the rule therefore passes every simulation of its sources and every test on
+the board, and what it relies on is not specified.
+
+\begin{buildlesson}
+The first simulation of a routed design with its timing failed, although the same bitstream had
+classified \num{10000} images correctly on the board. The simulation uses Lattice's model, and
+the model had returned X. Four places in the design broke the row rule.
+\begin{itemize}
+  \item The synthesis tool had moved two chains of registers into block RAMs on its own: the
+        weights of the convolution engine and a delay line of the binary engine. Such a RAM is
+        read and written at one address in every clock.
+  \item The reply queue of the link pushed and popped in the same clock at entries that were 256
+        apart, which share a row in a block RAM of 512 bytes.
+  \item The PC wrote one bank of the staging buffer while a program read the other, and both
+        banks were in the same block RAMs.
+  \item Every single-port memory read its address in the clocks in which it wrote. The data
+        of those reads were never used.
+\end{itemize}
+The synthesis tool had reported the first case in every build since the first version, with
+warning \code{FX107}. Nobody had read the warning.
+\end{buildlesson}
+
+\section{One wrapper for every block RAM}\label{sec:ram-dp}
+
+The correction was made in one place. Every block RAM of the design is now an instance of the
+primitive inside the module \code{ram_dp}, and no memory is inferred from an array. The wrapper
+states two rules for its user.
+
+\begin{enumerate}
+  \item A row is not read and written in the same clock.
+  \item The read data are used only in the clock after a read.
+\end{enumerate}
+
+Both are checked in every simulation of the sources, with the code shown in
+\cref{sec:pat-simcheck}. A violation of the first rule is reported as an error. A violation of
+the second makes the read data X. The second rule exists because the primitive has a read
+enable, and its output between two reads is whatever the last read left there. A module that
+relied on this would work, and the synthesis tool treats an inferred memory differently from an
+instance in this respect.
+
+\begin{buildlesson}
+Before the wrapper, a memory was written as an array with a read enable. For this description
+the synthesis tool left the block RAM reading in every clock and added a holding register and a
+multiplexer behind every data bit. With the read enable connected to the primitive's own pin,
+nothing is added. Two builds of \code{npu_cnn} that differ in this alone differ by 393 logic
+cells.
+\end{buildlesson}
+
+With no inferred memory left in the sources, any \code{FX107} warning in the synthesis log means
+that the tool has built a RAM from registers again. The build tool searches the log and refuses
+the bitstream in that case.
+
+The four places of the previous section were changed as follows.
+
+\paragraph{Single-port memories.} A memory with one address for both directions is the wrapper
+with its read port switched off during a write.
+
+\excerpt{mem-sp}
+
+\paragraph{The reply queue.} A queue pushes at its write pointer and pops at its read pointer in the
+same clock. The two pointers address the same entry only when the queue is empty or full, and
+the queue allows no pop when it is empty and no push when it is full. In a block RAM of 256
+entries a row is one entry, so the two pointers never meet in a row. A queue of 512 entries is
+built from two such block RAMs, called banks.
+
+\excerpt{mem-fifo}
+
+\paragraph{The convolution weights.} Each multiplier of the convolution engine has a memory of 16
+bytes for its nine weights. The weights are written while a layer is loaded and only read while
+it runs, so no clock reads and writes.
+
+\paragraph{The delay line.} The four registers of the binary engine stay registers, by the
+attribute of \cref{sec:pat-attribute}.
+
+\section{Staging}\label{sec:staging}
+
+The staging buffer lets the PC send the next image while a program computes the present one. It
+has two banks of \num{1024} bytes. A program reads the bank that its \code{RUN} command names,
+and the PC writes the other one. It is the only memory with a write port that belongs to the
+host and a read port that belongs to the engines, in use in the same clocks.
+
+\excerpt{mem-stage}
+
+Each bank has its own two block RAMs. With both banks in the same blocks, a write to one bank and
+a read of the other could meet in a row.
+
+The hardware cannot protect a PC that writes into the bank that a running program reads. That
+write and that read can meet in a row, and the program then reads undefined bytes. The contract
+states this as a rule for the PC, and the software alternates the banks.
+
+\section{The registers}\label{sec:regs}
+
+The registers are 32 bits wide and the link reads one byte at a time. Several registers are
+counters that run while they are read. If each byte were taken from the counter when the link
+asks for it, the counter could carry from one byte into the next between two of these moments,
+and the PC would assemble a value that the counter never held.
+
+The register module therefore copies a whole word when its first byte is read and takes the
+other three bytes from the copy.
+
+\excerpt{mem-regs}
+
+The link accepts an access to the registers only if it starts at the first byte of a word, so
+the copy is always taken before it is used.
+
+\section{The read path to the link}\label{sec:mem-read}
+
+A byte that the link reads comes from one of eight sources through a multiplexer. The selection
+is stored when the link issues a read and holds until the next read. After reset it points at
+the registers.
+
+That last detail came from the simulation of the routed design. The model of the single-port RAM
+gives X at its output until its first read. The link does not use the multiplexer's output
+before it has read something, but in a simulation at the level of gates an X on an unused input
+can spread through the logic behind it. Starting the selection at the registers, whose output is
+always defined, keeps the X out.
+
+\section*{Exercises}
+
+\begin{exercise}\label{ex:ebr-count}
+Using \cref{tab:mem-map} and the three memories that are not regions, add up the block RAMs of
+each of the four designs and compare with the totals given in \cref{sec:mem-map}. The contents
+of each design are in \cref{tab:contents}.
+\end{exercise}
+
+\begin{exercise}
+An activation buffer is \num{2048} bytes in four block RAMs of the shape \num{2048} $\times$ 2. List all
+addresses that share a row with address 300. An engine writes address 300 in a clock in which it
+reads address 812 of the same buffer. Decide whether this breaks the row rule.
+\end{exercise}
+
+\begin{exercise}
+Prove that the reply queue never reads and writes the same row in one clock. Use the conditions
+for a push and a pop, the fact that the two pointers are equal in their low nine bits only when
+the queue is empty or full, and the division into banks. Then show with an example that the
+proof fails for a queue of 512 entries in one block RAM.
+\end{exercise}
+
+\begin{exercise}
+A counter holds \texttt{0x0000FFFF} and counts once per clock. The link reads its four bytes,
+least significant first, 38 clocks apart, without the copy of \cref{sec:regs}. Give the value
+that the PC assembles. Then give the error of that value, and say why an error of this size is
+worse than a reading that is a few clocks old.
+\end{exercise}
+
+\begin{exercise}
+Design a memory with one read and one write port that returns the new data when a row is read
+in the clock in which it is written. Use \code{ram_dp} and logic around it, and keep both of its
+rules. State what your design adds in registers and multiplexers for a width of 8 bits and a
+depth of 512.
+\end{exercise}
+
+\begin{exercise}
+The nine weights of the eight multipliers of the convolution engine could be held in 576
+flip-flops. Estimate the logic cells for the flip-flops and for selecting one of nine weights per
+multiplier, and compare with eight block RAMs that the design does not otherwise need. State the
+circumstances in which you would choose the flip-flops.
+\end{exercise}

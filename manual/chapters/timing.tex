@@ -1,0 +1,197 @@
+\chapter{Timing}\label{ch:timing}
+
+A synchronous design works if every signal that leaves a register reaches the next register
+before the next clock edge. After this chapter you can state that condition as an inequality,
+derive the clock constraint of this project, read the slowest path of a design from its report,
+say what the delay of a path on this chip consists of, and name four ways to shorten a path,
+each with the place in this design where it was used.
+
+\section{The setup condition}\label{sec:setup}
+
+Consider a path from a register $A$ through logic and wires to a register $B$, both on the same
+clock with period $T$. After a clock edge the output of $A$ changes after the delay $t_{cq}$. The
+change passes through lookup tables and carry cells with a total delay $t_{\mathrm{logic}}$ and
+along wires with a total delay $t_{\mathrm{wire}}$. It must arrive at $B$ at least the setup time
+$t_{su}$ before the next edge:
+\begin{equation}\label{eq:setup}
+  t_{cq} + t_{\mathrm{logic}} + t_{\mathrm{wire}} + t_{su} \le T .
+\end{equation}
+The difference between the two sides is the slack of the path. The path with the least slack is
+the slowest path of the design, and the left side of \cref{eq:setup} for that path is the
+shortest period at which the design works. Its reciprocal is the highest clock frequency,
+written Fmax.
+
+A second condition concerns the same edge. The new value from $A$ must not arrive at $B$ before
+$B$ has taken the old one, which requires the shortest path between the two to be longer than the
+hold time of $B$. With one clock that reaches all registers at nearly the same moment, a
+register's own delay is enough for this, and no design of this book has a hold violation.
+
+Both conditions assume that $A$ and $B$ see the clock edge at the same time. The chip distributes
+the clock on a network built for that purpose, and the timing reports of these designs show no
+difference between the arrival of the clock at the two ends of their slowest paths.
+
+\section{The constraint}\label{sec:constraint}
+
+The timing analyser needs to know $T$. The designs run from an oscillator with a nominal
+frequency of 24~MHz that may be 10\,\% fast (\cref{sec:chip-clock}). The constraint is therefore
+written for 26.4~MHz, a period of 37.879~ns.
+
+\excerpt{flow-clock}
+
+The analyser computes the delays for the slowest conditions that the chip is specified for, at
+100 degrees Celsius. A design that meets the constraint there has margin at room temperature.
+
+\Cref{tab:timing} gives the result of the build of each design. Slack is given against the
+constraint and against 28.8~MHz, the frequency of an oscillator that is 20\,\% fast.
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-timing}
+\caption{Timing of the four builds, from their timing reports. The period is the shortest at
+which the build works, and slack is in nanoseconds. Levels are the cells on the slowest path, and
+``wires'' is the share of that path's delay that is spent in wires. Errors are paths that fail
+the setup and the hold condition.}
+\label{tab:timing}
+\end{table}
+
+All four designs meet both targets. The table network has the least margin.
+
+\section{What a path consists of}\label{sec:path}
+
+The timing report lists the slowest paths step by step, with the delay of every cell and of
+every wire. \Cref{tab:path-bnn} sums up the slowest path of the design \code{npu_bnn}, which
+runs from \BnnPathFrom{} to \BnnPathTo{}.
+
+\begin{table}[ht]
+\centering
+\input{generated/tab-path-bnn}
+\caption{The slowest path of the build of \code{npu_bnn}, by kind of delay. Generated from the
+timing report.}
+\label{tab:path-bnn}
+\end{table}
+
+A lookup table on this path takes \BnnPathLutDelay~ns on average, and a step along a carry chain
+\BnnPathCarryDelay~ns. A wire between two cells takes \BnnPathNetMean~ns on average, and the
+longest one \BnnPathMaxNet~ns. The \BnnPathNets{} wires of the path account for
+\BnnPathNetPct\,\% of its delay.
+
+The last column of \cref{tab:timing} shows that this is the rule. In all four designs the wires
+take most of the slowest path's delay. Three consequences follow.
+
+\begin{itemize}
+  \item The number of logic levels is a poor estimate of a path's delay. A path with few cells
+        that are far apart can be slower than a path with many cells that are neighbours.
+        The slowest path of \code{npu} has \NpuPathLevels{} levels and that of \code{npu_bnn} has
+        \BnnPathLevels, and the two builds reach nearly the same frequency.
+  \item A carry chain is fast because its cells are neighbours by construction and its carry
+        uses a dedicated wire. An adder of 16 bits costs less time than three lookup tables with
+        the wires between them.
+  \item The delay of a path depends on where the placer put its cells. The same netlist placed
+        differently has a different slowest path and a different Fmax. \Cref{ch:seeds} measures
+        how much.
+\end{itemize}
+
+\section{Shortening a path}\label{sec:shorten}
+
+When a design fails \cref{eq:setup}, or meets it with too little margin, the slowest path has to
+be changed. This project used four methods.
+
+\paragraph{A register in the middle.} A path that is divided by a register becomes two paths, each
+with its own clock period. The price is one clock of latency and the flip-flops. The requantizer
+shifts in one stage and clamps in the next (\cref{sec:requant}), and the binary engine adds in
+one stage and compares in the next (\cref{sec:xn-last}). Both were single stages that failed or
+nearly failed.
+
+\paragraph{Another structure for the same function.} A count of ones written as a tree has four
+levels where a chain has sixteen (\cref{sec:pat-function}). The search for the largest of ten
+scores became a tournament over four clocks in place of a chain of nine comparisons
+(\cref{sec:ln-argmax}). The test for the end of a region became an OR of a few address bits in
+place of a table lookup followed by a comparison of 18 bits (\cref{sec:access}). That path of 22
+levels had been the slowest of two designs, and \cref{tab:seeds-compare} measures what its
+removal gained.
+
+\paragraph{An earlier clock.} A decision whose inputs are known a clock before it is needed can be
+made then and registered. The engines check their operands in the clock before they are started
+(\cref{sec:pat-early}), and the requantizer registers the shift amount of a layer, which keeps the
+logic that selects among engines out of the path through the shifter (\cref{sec:requant}).
+
+\paragraph{Shorter wires.} Since wires dominate, a change that lets connected cells sit close
+together shortens paths without touching the logic. A value that is passed from neighbour to
+neighbour through registers replaces a net with many destinations (\cref{sec:spacetime}), and
+the input register of the table network is a shift register for the same reason
+(\cref{sec:ln-input}).
+
+\paragraph{A path that was left long.} Not every long path was shortened. The engine that
+searches for the largest value has outputs that are logic (\cref{sec:pat-fsm}), which saves two
+clocks per program and creates a path from the sequencer through the engine and back. In the
+build of \code{npu_cnn} the slowest path runs from \CnnPathFrom{} to \CnnPathTo{}, with
+\CnnPathLevels{} levels of logic. The path meets both clock targets on every seed of
+\cref{tab:seeds}, and it was left as it is. A register at the engine's outputs would remove it
+at the price of the two clocks.
+
+A fifth method was not used. A path whose result is needed only every second clock can be
+declared to the analyser as having two periods, with a multicycle constraint. This costs no
+hardware. It also moves a part of the design's correctness out of the source and into a
+constraint file, where no simulation of the sources checks it. Every path of this design is
+analysed against one period.
+
+\section{What the analyser does not see}\label{sec:timing-blind}
+
+The analysis covers paths between registers of the chip's own clock. Two kinds of signals are
+outside it.
+
+The inputs from the PC, SCK and MOSI, change without relation to the chip's clock. No constraint
+can make them meet a setup time. The synchronisers of \cref{sec:sync} deal with them, and the
+analyser reports nothing about their first flip-flops.
+
+The outputs to the PC have to arrive in time for the PC's own sampling. That condition is
+\cref{eq:sck}, and it was derived by hand and checked in simulation (\cref{tab:link-margin}).
+
+\section{One build is one sample}\label{sec:timing-sample}
+
+The figures of \cref{tab:timing} come from one run of the placer for each design. The next
+chapter shows that a second run with another starting point gives another figure, a megahertz
+or more away. Before the frequency of a design is compared with a requirement, or with another
+version of the same design, the question of how far a single build can be trusted has to be
+answered.
+
+\section*{Exercises}
+
+\begin{exercise}
+Derive the period of 37.879~ns from the nominal frequency and the tolerance of the oscillator.
+Then compute, from the periods in \cref{tab:timing}, the largest tolerance of the oscillator
+that each build would still meet.
+\end{exercise}
+
+\begin{exercise}
+Using \cref{tab:path-bnn}, compute the Fmax of that path if every wire on it took 1~ns. Then
+compute it if the wires kept their delays and the path had half as many lookup tables and carry
+steps. State which of the two improvements a designer can influence, and how.
+\end{exercise}
+
+\begin{exercise}
+A pipeline stage contains an adder of 24 bits followed by a multiplexer with four inputs and a
+comparison with a constant. Estimate its delay from the per-step delays of \cref{sec:path},
+assuming the adder is one carry chain and each of the other elements is two lookup tables with
+a wire of average length before each. Decide where a register would divide it most evenly.
+\end{exercise}
+
+\begin{exercise}
+Write the hold condition for the path of \cref{sec:setup} as an inequality, with a clock that
+arrives at register $B$ later than at register $A$ by a skew $t_{sk}$. Explain why a larger
+clock period does not repair a hold violation.
+\end{exercise}
+
+\begin{exercise}
+A path in a design is allowed two clock periods because its destination register is enabled
+only in every second clock. State the inequality that replaces \cref{eq:setup}. Then describe a
+change to the source that would make the declaration wrong without any tool reporting it.
+\end{exercise}
+
+\begin{exercise}
+The slowest path of the first version of the link's access check had 22 levels of logic. With
+the per-step delays of \cref{sec:path}, estimate its delay if each level were followed by a wire
+of average length, and compare with the clock period. Explain why the path could nevertheless
+meet the constraint in some placements.
+\end{exercise}

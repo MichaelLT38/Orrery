@@ -1,0 +1,124 @@
+\chapter{Tools and commands}\label{app:tools}
+
+Every step of this project is a command typed in the folder of the repository. This appendix
+lists what has to be installed, the commands, the testbenches of the regression and a few facts
+about the tools that cost time to find out.
+
+\section{What has to be installed}
+
+\begin{center}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.27\textwidth} p{0.62\textwidth}}
+\toprule
+Tool & Needed for \\
+\midrule
+Lattice Radiant 2025.2.1 & building bitstreams (with Synplify Pro) and simulating (with the Questa edition that Radiant includes) \\
+LuaJIT 2.1 & every tool in \code{tools/} and the software for the board in \code{host/} \\
+L\"OVE 11.5 & the window (\texttt{love app}) and packaging the player \\
+Torch, built from \code{third_party/torch7} & training and exporting models \\
+MiKTeX & building this book \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+To run a board with the player, nothing has to be installed. Windows installs the driver of the
+board's USB chip by itself. To use the command line on a board, LuaJIT is enough. The exported
+models and the built bitstreams are in the repository, so neither Torch nor Radiant is needed
+until a model or a design is changed.
+
+\section{Commands}
+
+{\small
+\begin{longtable}{p{0.47\textwidth} p{0.47\textwidth}}
+\toprule
+Command & Result \\
+\midrule
+\endhead
+\multicolumn{2}{l}{\emph{The board}} \\
+\texttt{luajit host/cli.lua id} & which design is on the board \\
+\texttt{luajit host/cli.lua status} & the registers, decoded \\
+\texttt{luajit host/cli.lua program npu} & write a design to the board and verify it: \code{npu}, \code{npu_cnn}, \code{npu_bnn} or \code{lutnet} \\
+\texttt{luajit host/cli.lua flash-model} & write the perceptron's model to the flash for the boot loader \\
+\texttt{luajit host/cli.lua run --images 1000} & classify test images on the design that is on the board. \texttt{--dual}, \texttt{--acc16} and \texttt{--stream} select the modes of the default design \\
+\texttt{luajit host/cli.lua layers} & run images layer by layer and compare every value with the reference model \\
+\texttt{luajit host/cli.lua board-test} & all four designs against the model (\cref{sec:board-test}). \texttt{--record FILE} stores the measurements \\
+\texttt{luajit host/cli.lua im2col} & the convolution layer on both engines (\cref{sec:two-ways}) \\
+\texttt{luajit host/cli.lua check-models} & the reference models against the golden files, without a board \\
+\texttt{love app} & the window \\
+\midrule
+\multicolumn{2}{l}{\emph{Building}} \\
+\texttt{luajit tools/gen\_spec.lua} & regenerate the package, the reference and this book's interface tables from the contract \\
+\texttt{luajit tools/build.lua npu} & build one design, or \texttt{all}. \texttt{--publish} copies the result to \code{bitstreams/} with its fingerprint \\
+\texttt{luajit tools/check\_bitstreams.lua} & name every published bitstream that is older than its sources \\
+\texttt{luajit tools/seeds.lua --out DIR} & place and route every design with eight seeds (\cref{ch:seeds}) \\
+\texttt{luajit tools/report.lua} & cells, timing and cells per module of the builds, as a text report \\
+\texttt{radiantc tools/power.tcl} & the power estimates (\cref{ch:power}) \\
+\texttt{luajit tools/results.lua --seeds DIR} & the four designs side by side, as a text report \\
+\texttt{luajit tools/release.lua} & the player and its archive \\
+\midrule
+\multicolumn{2}{l}{\emph{Simulating}} \\
+\texttt{luajit tools/regress.lua} & the regression, or the testbenches named after the command \\
+\texttt{luajit tools/sim.lua --top tb\_x a.sv b.sv} & one testbench that is being written \\
+\texttt{luajit tools/sim\_post.lua npu} & simulate a routed design and give a verdict (\cref{ch:postroute}) \\
+\texttt{luajit tools/link\_margin.lua} & the link at every SPI rate and oscillator frequency (\cref{tab:link-margin}) \\
+\midrule
+\multicolumn{2}{l}{\emph{Models}} \\
+\texttt{luajit tools/get\_mnist.lua} & download and check the MNIST files \\
+\texttt{luajit tools/torch.lua sw/lua/train\_mlp.lua 15} & train the perceptron. \code{quantize_mlp.lua} exports it \\
+\texttt{luajit tools/torch.lua sw/lua/train\_cnn.lua 8} & train and export the convolutional network \\
+\texttt{luajit tools/torch.lua sw/lua/train\_bnn.lua 15} & train and export the binary network \\
+\texttt{luajit tools/torch.lua sw/lua/train\_lutnet.lua 20 DIR local} & train the table network and write it as logic \\
+\texttt{luajit tools/acc\_bound.lua} & the accumulator bounds of \cref{tab:width} \\
+\midrule
+\multicolumn{2}{l}{\emph{This book}} \\
+\texttt{luajit manual/build.lua} & regenerate the numbers and the excerpts, check the prose, build the two documents \\
+\bottomrule
+\end{longtable}}
+
+The licence of the simulator allows one simulation at a time, so the regression, a simulation of
+a routed design and the sweep of the link's rates must not run side by side. Builds and seed
+sweeps can run beside a simulation.
+
+\section{The testbenches}
+
+{\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.27\textwidth} p{0.62\textwidth}}
+\toprule
+Testbench & Subject \\
+\midrule
+\endhead
+\code{tb_led} & the status light: its two durations \\
+\code{tb_orrery_pkg} & the generated package: the layouts of the structures, the checksum, the limits of the regions \\
+\code{tb_mac_acc}, \code{tb_mac_pair} & the two kinds of processing element on the vendor's model of the multiplier block \\
+\code{tb_ram} & the RAM wrapper in every shape on the vendor's model of the block RAM, and its two rules \\
+\code{tb_link} & the link: frames, checksum, every error, the queue of \code{RUN} commands. Run four times: at 3~MHz, and at 5~MHz with the oscillator nominal, slow and fast \\
+\code{tb_eng_argmax} & the search for the largest value \\
+\code{tb_eng_matvec} & the fully connected engine with random layers. Run with each kind of processing element \\
+\code{tb_eng_conv} & the convolution engine with random images, with and without pooling. Run with each kind of processing element \\
+\code{tb_eng_bnn} & the binary engine with random hidden and output layers \\
+\code{tb_mem} & every region of the address map and the registers, through the link \\
+\code{tb_seq} & programs, the result codes, the queue, staging, and what is refused while a program runs \\
+\code{tb_boot} & the boot loader with a model of the flash chip, the self test, and images that must be refused \\
+\code{tb_mlp}, \code{tb_cnn}, \code{tb_bnn}, \code{tb_lutnet} & the exported models on test images against the golden files \\
+\code{tb_post_npu}, \code{tb_post_cnn}, \code{tb_post_bnn}, \code{tb_post_lutnet} & a whole bitstream at its pins. The same files run on the routed netlists \\
+\bottomrule
+\end{longtable}}
+
+\section{Facts about the tools}
+
+\begin{description}
+  \item[The device] is named \texttt{iCE40UP5K-SG48I} in the build script. Its performance grade
+        there is \texttt{High-Performance\_1.2V}.
+  \item[The clock constraint] must name a net that exists after mapping. In a design with an
+        additional top-level module the clock net has another name, and a constraint that
+        matches nothing is dropped with a warning (\cref{sec:flow-unasked}).
+  \item[The vendor's primitives] are simulated from the library \texttt{iCE40UP} that the
+        simulator knows by name. Compiled from their sources they do not work in this project.
+        One of the files uses a word as a name that SystemVerilog reserves, and a routed
+        netlist with the models compiled in exceeds what this edition of the simulator accepts.
+  \item[A build deletes its folder] before it starts. It fails with a message about permissions
+        if a program has that folder open.
+  \item[The command interpreter of Windows] removes the first and the last quotation mark of a
+        command line that begins with one. The tools wrap every command that they start in one
+        more pair.
+\end{description}

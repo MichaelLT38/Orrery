@@ -1,0 +1,157 @@
+\chapter{Power and energy}\label{ch:power}
+
+An accelerator is judged by the energy it spends on one answer as much as by its speed. After
+this chapter you can state what the power of a design consists of, describe how the estimates
+of this book were obtained and what limits them, compare the four designs by energy per image,
+and reason about the effect of the clock frequency on that energy.
+
+The figures of this chapter are estimates from the vendor's power model. They were not compared
+with a measurement on the board, which has no means to measure the current of the FPGA alone.
+
+\section{Static and dynamic power}\label{sec:power-parts}
+
+The power of a chip has two parts. The static part flows whenever the chip is powered, whatever
+it does. The dynamic part is spent when signals change. A net with capacitance $C$ that changes
+its level stores or releases the energy $\tfrac{1}{2} C V^2$ at the supply voltage $V$. If the
+net changes in a share $\alpha$ of the clocks at the clock frequency $f$, it dissipates
+\begin{equation}\label{eq:dyn}
+  P = \tfrac{1}{2}\, \alpha\, C\, V^2 f ,
+\end{equation}
+and the dynamic power of a design is the sum over its nets. The share $\alpha$ is called the
+activity factor of the net. The capacitances and the voltage are properties of the routed design
+and the chip. The activity depends on what the design computes.
+
+The energy for one image is the power multiplied by the time that the image takes,
+\begin{equation}\label{eq:energy}
+  E = (P_{\mathrm{static}} + P_{\mathrm{dynamic}}) \cdot \frac{N}{f},
+\end{equation}
+where $N$ is the number of clocks per image.
+
+\section{How the estimate is made}\label{sec:power-method}
+
+Radiant contains a power calculator. It takes the routed design, from which it knows every net
+and its capacitance, the clock frequency and one activity factor for the logic of the design. It
+reports the static and the dynamic power for typical silicon at 25 degrees Celsius.
+
+The activity factor is measured in the simulation of the routed design (\cref{ch:postroute}).
+While one program runs on random input data, the simulator records every change of every net.
+A tool then counts the changes of the outputs of all flip-flops and divides by the number of
+flip-flops and by the number of clocks:
+\begin{equation}\label{eq:af}
+  \alpha = \frac{\text{changes of flip-flop outputs}}{\text{flip-flops} \times \text{clocks}} .
+\end{equation}
+
+\begin{buildlesson}
+The power calculator can read the recorded changes itself. With the netlists of this project it
+assigned activity to the multiplier blocks and left the logic at zero, which gave a dynamic power
+close to nothing. The activity factor is therefore computed by a tool of this project,
+\code{tools/activity.lua}, from the same recording, and handed to the calculator as one number. A
+result that is too good is a reason to look at how it was obtained.
+\end{buildlesson}
+
+\section{The estimates}\label{sec:power-results}
+
+\begin{table}[ht]
+\centering
+\small
+\input{generated/tab-power}
+\caption{Estimated power at 24~MHz and energy per image. The activity factor is measured over
+the given number of clocks of one program run in the simulation of the routed design.}
+\label{tab:power}
+\end{table}
+
+\Cref{tab:power} gives the estimates. The static power is between one and one and a half
+milliwatts for every design. The dynamic power differs by more than a factor of twenty between
+the designs, and it follows the activity.
+
+Most of the dynamic power is spent in logic cells and their wires. In the design \code{npu},
+\NpuDynLogic~mW of the \NpuDynamic~mW are attributed to logic, \NpuDynIo~mW to the pins,
+\NpuDynClocks~mW to the clock network, \NpuDynBlockRam~mW to the block RAMs and \NpuDynDsp~mW to
+the eight multiplier blocks. The multipliers, which do the arithmetic that the design exists
+for, are a small part of its power.
+
+\paragraph{Energy per image and per product.} The perceptron costs \NpuEnergy{} per image, the
+convolutional network \CnnEnergy{} and the binary network \BnnEnergy. Divided by the products of
+each network, that is \NpuEnergyPerProduct~pJ per product for \code{npu},
+\CnnEnergyPerProduct~pJ for \code{npu_cnn} and \BnnEnergyPerProduct~pJ for \code{npu_bnn}. A
+product of the binary design is one XNOR and its share of a counter, and it costs several times
+less than an 8-bit product with its accumulation.
+
+\paragraph{The table network.} The estimate for \code{lutnet} is of a different quality. The
+network computes for \LutClocks{} clocks, and the activity was measured over a window of
+\LutAfClocks{} clocks that contains them, because the link keeps the simulation running around a
+program. The activity during the computation is higher than the average over the window. The
+dynamic power while the network computes is therefore underestimated, and the energy of
+\LutEnergy{} per image is a lower bound.
+
+\section{What limits the estimates}\label{sec:power-limits}
+
+\begin{itemize}
+  \item The activity was measured on short runs of small networks of the same kinds as the
+        models of this book, with random data, in the testbenches of the routed designs. A run
+        of the full model on images may have another activity.
+  \item One activity factor is applied to all the logic of a design. The engines are busier
+        than the platform around them.
+  \item The window of the measurement is the run time of a program rounded up to whole bytes of
+        the link, so it contains some idle clocks.
+  \item The calculator's model of this chip is marked as preliminary by the vendor.
+  \item The energy per image counts the time in which the chip computes. It does not count the
+        time in which the link delivers the image, which is several times longer
+        (\cref{sec:link-host}), and in which the chip draws its static power and the power of
+        its clock.
+\end{itemize}
+
+The estimates are suited to comparing the four designs with each other and to seeing where the
+power goes. A specification of the power would need a measurement.
+
+\section{Frequency and energy}\label{sec:power-frequency}
+
+\Cref{eq:dyn,eq:energy} answer a question that is often put the wrong way round. Lowering the
+clock frequency lowers the power. It does not lower the energy per image. The dynamic power is
+proportional to $f$ and the time per image is proportional to $1/f$, so the dynamic energy of an
+image is the same at any frequency. The static power does not depend on $f$, so the static
+energy of an image grows as the clock slows:
+\begin{equation}\label{eq:energy-f}
+  E(f) = E_{\mathrm{dynamic}} + P_{\mathrm{static}} \cdot \frac{N}{f} .
+\end{equation}
+A design that computes as fast as its timing allows and then stops spends the least energy per
+image. Here ``stops'' would mean removing the clock from the idle design, which these designs
+do not do. \Cref{ex:energy-f} puts numbers to this.
+
+The same argument shows what the mode with two images per pass is worth in energy. It nearly
+halves the clocks per image while the same multiplier blocks and nearly the same logic are
+active, so it lowers both terms of \cref{eq:energy-f} per image.
+
+\section*{Exercises}
+
+\begin{exercise}\label{ex:energy-f}
+Using the static and the dynamic power of \code{npu} in \cref{tab:power} and its \num{\NpuClocks}
+clocks per image, compute the energy per image at 24~MHz and at 12~MHz, assuming the dynamic
+power is proportional to the frequency. Then compute it at the mean Fmax of \cref{tab:seeds}, and
+state what would have to be true of the oscillator for that frequency to be usable.
+\end{exercise}
+
+\begin{exercise}
+The dynamic power of \code{npu_cnn} is more than twice that of \code{npu}, and so is its
+activity factor. Name the part of the convolution engine that changes in every clock in
+which the fully connected engine has nothing comparable, using \cref{sec:cv-chain}.
+\end{exercise}
+
+\begin{exercise}
+The table network is given a new image in every clock, so that its pipeline is always full.
+Explain why its activity factor would then be far above the figure in \cref{tab:power}, and why
+the energy per image could still be low. State the measurement that would settle it.
+\end{exercise}
+
+\begin{exercise}
+A net with a capacitance of 2~pF changes in every second clock at 24~MHz with a supply of
+1.2~V. Compute its power from \cref{eq:dyn}. Estimate from the logic power of \code{npu} and its
+activity factor the total capacitance that the calculator must have assumed for the logic.
+\end{exercise}
+
+\begin{exercise}
+Propose a measurement of the power of one design on the board with a resistor in the supply of
+the FPGA's core and an oscilloscope. State what the trace would show during an image, between
+images and during the transfer of an image, and which entries of \cref{tab:power} it could
+confirm.
+\end{exercise}
